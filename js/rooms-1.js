@@ -1019,21 +1019,21 @@ GAME.rooms.push({
   id: "azfw",
   num: 3,
   name: "The Hairpin",
-  topic: "Networking · Azure Firewall · DNAT & asymmetric routing",
+  topic: "Networking · Azure Firewall · asymmetric routing & hairpin flows",
   difficulty: "Hard",
   par: 480,
-  runHint: "Two questions unlock this: what does api.contoso.com resolve to, and who owns that IP? The firewall's IP configurations, its NAT rules, and the spoke route tables are the heart of it.",
+  runHint: "Two questions unlock this: who answers api.contoso.com's address — and where do the VM's replies go? The firewall's deny logs and the spoke route tables are the heart of it.",
   briefing: [
     "02:10. Yesterday the network team finished the migration from the aging NVA to Azure Firewall Premium in the hub. Tonight, api.contoso.com is unreachable from the internet — and the payments API inside spoke-prod can't reach it either. Two symptoms, one cause.",
-    "api.contoso.com was published through the NVA: a public IP with a DNAT rule to the API VM (10.2.1.20) in spoke-web. The migration runbook had eleven steps. Step 9 was “migrate public IPs”.",
-    "Sanjay from network engineering: “The firewall is healthy. The rules all migrated. I checked twice.” Something didn't make the trip. Find it, fix it, prove it — without disabling the firewall security spent six months approving."
+    "api.contoso.com has always answered on 51.105.32.7 — a public IP published straight from the API VM, long before anyone inspected anything. The migration runbook had eleven steps. Step 9 was “migrate public IPs”.",
+    "Sanjay from network engineering: “The firewall is healthy. The rules all migrated. I checked twice. The VM even receives the connections!” Find it, fix it, prove it — without bypassing the firewall security spent six months approving."
   ],
   portal: {
     home: `Subscription: Contoso-Production · West Europe
 All resources: 88 · <span class="t-bad">1 active alert: api.contoso.com availability (internet + spoke-prod, since 02:02)</span>
 
 <span class="t-dim">-- Pick a resource on the left. Clues and dead ends both live in here.</span>`,
-    alert: { title: "Availability — api.contoso.com unreachable", detail: "Internet clients and spoke-prod cannot reach the payments API through the new firewall.", time: "fired 02:02 · Service health" },
+    alert: { title: "Availability — api.contoso.com unreachable", detail: "Internet clients and spoke-prod cannot reach the payments API. The firewall reports no configuration errors.", time: "fired 02:02 · Service health" },
     resources: [
       {
         name: "fw-hub",
@@ -1049,12 +1049,12 @@ State            Running
 VNet/subnet      vnet-hub / AzureFirewallSubnet
 Management       vnet-hub-mgmt
 
-<span class="t-dim">-- The firewall itself is healthy. It has been healthy all night.</span>` },
+<span class="t-dim">-- The firewall itself is healthy. It has been healthy all night. Healthy firewalls still drop things.</span>` },
               { name: "Activity log", body: `2026-12-07 18:41   azureFirewalls/write   net-eng   "NVA → Azure Firewall: final cutover"
 2026-12-07 18:44   azureFirewalls/write   net-eng   "rule collection migration complete"
 (no operations since)
 
-<span class="t-dim">-- Yesterday's migration finished at 18:44. The rules "all migrated." Did everything else?</span>` },
+<span class="t-dim">-- The rules "all migrated," and the firewall's own IPs came with them. One public IP in this landing zone never got a write here — the one living on a VM's NIC.</span>` },
               { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
   Contributor   platform-deploy (service principal)
@@ -1073,24 +1073,29 @@ region     westeurope` }
               { name: "IP configurations", body: `ipconfig1    private 10.0.0.4    public: pip-fw-a (20.72.19.10)
 ipconfig2    private 10.0.0.5    public: <span class="t-bad">(none)</span>
 
-<span class="t-warn">-- ipconfig2 has no public IP. The migration runbook's step 9 never happened.</span>` },
+<span class="t-warn">-- A spare slot with no address. Every published IP in this landing zone was supposed to get a home here.</span>` },
               { name: "DNAT rules", body: `Rule collection rc-shop-dnat (Dnat, priority 100):
   shop    TCP    20.72.19.10:443   →   10.2.1.10:443
 
-<span class="t-bad">-- Only the storefront DNAT rule migrated. The api.contoso.com rule never made the trip.</span>` },
+<span class="t-bad">-- One DNAT rule migrated: the storefront. No rule mentions 51.105.32.7 — or the API at all.</span>` },
               { name: "Network rules", body: `rc-allow-hub-spoke (Allow):   10.0.0.0/8 → 10.2.0.0/16 — any protocol` },
-              { name: "Application rules", body: `(none configured)` }
+              { name: "Application rules", body: `rc-egress (Allow):   10.0.0.0/8 → windowsupdate.microsoft.com, telemetry.contoso.internal — http/https
+
+<span class="t-dim">-- A tight allowlist for updates and telemetry. Nothing permits spokes → arbitrary internet — by design.</span>` }
             ]
           },
           {
             section: "Monitoring",
             items: [
               { name: "Alerts", body: `0 fired alerts · 1 rule active (health probe failures)` },
-              { name: "Logs", body: `Deny hits, last hour: <span class="t-ok">0</span>
+              { name: "Logs", kql: "AzureFirewallRule | where Action == \"Deny\" | summarize Denies = count() by Source, Destination", body: `Deny hits, last hour: <span class="t-bad">4,318</span> — top flows:
 
-<span class="t-dim">-- The new firewall isn't blocking anything. It simply isn't where this traffic is going.</span>`, kql: "AzureFirewallNetworkRule | where Action == \"Deny\" | summarize Denies = count()" }
+10.2.1.20 → 51.84.x.x:443       TCP   2,341   "no rule matched"
+10.1.4.7  → 51.105.32.7:443     TCP   1,977   "no rule matched"
+
+<span class="t-dim">-- Two callers, two directions, one choke point. The firewall isn't silent — it's the murder weapon. Why doesn't it know 10.2.1.20's traffic?</span>` }
             ]
-          },
+          }
         ]
       },
       {
@@ -1104,14 +1109,14 @@ ipconfig2    private 10.0.0.5    public: <span class="t-bad">(none)</span>
             items: [
               { name: "Overview", body: `Public IP       51.105.32.7 (Standard, static)
 DNS name        api-contoso → api.contoso.com
-Associated to   <span class="t-bad">— (nothing)</span>
+Associated to   vm-api-nic / ipconfig1 (vm-api)
 Idle timeout    4 minutes
 
-<span class="t-bad">-- api.contoso.com points at this address — attached to nothing since the NVA was removed.</span>` },
-              { name: "Activity log", body: `2026-12-07 18:50   publicIPAddresses/write   net-eng   "dissociated from nva-01 (decommissioned)"
-(no operations since)
+<span class="t-dim">-- Attached, static, resolving. The IP itself is completely fine. Its neighborhood changed around it.</span>` },
+              { name: "Activity log", body: `2026-03-02   publicIPAddresses/write   platform-deploy   "created, associated to vm-api-nic"
+(no operations since — including yesterday's migration window)
 
-<span class="t-dim">-- Dissociated yesterday evening — and never re-homed.</span>` },
+<span class="t-bad">-- Yesterday the whole estate moved around this address. Nobody touched it. That's the problem, not the reassurance.</span>` },
               { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
   Contributor   platform-deploy (service principal)
@@ -1119,20 +1124,20 @@ Idle timeout    4 minutes
 
 -- Nothing unusual here.` },
               { name: "Tags", body: `env        prod
-workload   networking
-owner      net-eng
+workload   payments-api
+owner      app-team
 region     westeurope` }
             ]
           },
           {
             section: "Settings",
             items: [
-              { name: "Configuration", body: `SKU            Standard (static)
-Allocation     Static
-DNS name       api-contoso
-Associated to  — (nothing)` }
+              { name: "Configuration", body: `SKU             Standard (static)
+Allocation      Static
+DNS name        api-contoso
+Associated to   vm-api-nic / ipconfig1` }
             ]
-          },
+          }
         ]
       },
       {
@@ -1165,22 +1170,24 @@ region     westeurope` }
 shop     20.72.19.10
 www      20.72.19.10
 
-<span class="t-dim">-- api.contoso.com answers 51.105.32.7 — an IP nobody owns.</span>` }
+<span class="t-dim">-- Two published services, two different addresses. Yesterday one of these publishers moved behind the firewall — and one didn't move at all.</span>` }
             ]
-          },
+          }
         ]
       },
       {
-        name: "rt-spoke-prod",
+        name: "rt-spoke-web",
         kind: "Route table",
         icon: "&#128710;&#65039;",
-        group: "rg-prod",
+        group: "rg-web",
         menu: [
           {
             section: "General",
             items: [
-              { name: "Overview", body: `Route table rt-spoke-prod · associated subnets: snet-prod (1)` },
-              { name: "Activity log", body: `(no operations in the last 24 hours)` },
+              { name: "Overview", body: `Route table rt-spoke-web · associated subnets: snet-web (1)` },
+              { name: "Activity log", body: `2026-12-07 18:47   routeTables/write   net-eng   "snet-web: NVA → AZFW cutover (apply spoke egress UDR)"
+
+<span class="t-dim">-- Written at 18:47, three minutes after "migration complete." The API stopped answering the internet around then.</span>` },
               { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
   Contributor   platform-deploy (service principal)
@@ -1198,25 +1205,24 @@ region     westeurope` }
             items: [
               { name: "Routes", body: `0.0.0.0/0    VirtualAppliance    10.0.0.4 (fw-hub)
 
-<span class="t-ok">-- spoke-prod's default route is correct.</span>` }
+<span class="t-ok">-- Correct per the runbook: every spoke sends egress to the firewall. This route is right — for everything that enters through it.</span>` }
             ]
-          },
+          }
         ]
       },
       {
-        name: "rt-spoke-web",
+        name: "rt-spoke-prod",
         kind: "Route table",
         icon: "&#128710;&#65039;",
-        group: "rg-web",
+        group: "rg-prod",
         menu: [
           {
             section: "General",
             items: [
-              { name: "Overview", body: `Route table rt-spoke-web · associated subnets: snet-web (1)` },
-              { name: "Activity log", body: `Last write: 2026-03-02
-(no operations in 9 months — including yesterday's migration window)
+              { name: "Overview", body: `Route table rt-spoke-prod · associated subnets: snet-prod (1)` },
+              { name: "Activity log", body: `2026-12-07 18:47   routeTables/write   net-eng   "snet-prod: NVA → AZFW cutover (apply spoke egress UDR)"
 
-<span class="t-dim">-- This route table was never touched by the migration.</span>` },
+<span class="t-dim">-- Same minute, same pattern as spoke-web. The route tables are consistent estate-wide.</span>` },
               { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
   Contributor   platform-deploy (service principal)
@@ -1232,11 +1238,62 @@ region     westeurope` }
           {
             section: "Settings",
             items: [
-              { name: "Routes", body: `0.0.0.0/0    VirtualAppliance    <span class="t-bad">10.0.1.9</span>
+              { name: "Routes", body: `0.0.0.0/0    VirtualAppliance    10.0.0.4 (fw-hub)
 
-<span class="t-bad">-- spoke-web still points at 10.0.1.9… the decommissioned NVA.</span>` }
+<span class="t-dim">-- Identical to spoke-web, and spoke-prod's own traffic obeyed it all night. The route tables aren't wrong — the question is what they do to vm-api's answers.</span>` }
+            ]
+          }
+        ]
+      },
+      {
+        name: "vm-api",
+        kind: "Virtual machine",
+        icon: "&#128421;&#65039;",
+        group: "rg-web",
+        menu: [
+          {
+            section: "General",
+            items: [
+              { name: "Overview", body: `VM        vm-api
+State     <span class="t-ok">Running</span> (up 41 days)
+NSG       nsg-api: allow 443 inbound (any source) — no deny rules
+Sockets   <span class="t-bad">2,341 connections in SYN_RECEIVED (half-open)</span>
+
+<span class="t-dim">-- The VM receives every customer's SYN. Handshakes never complete — its SYN-ACKs are the packets dying downstream.</span>` },
+              { name: "Activity log", body: `(no operations in the last 24 hours)` },
+              { name: "Access control (IAM)", body: `Role assignments (3):
+  Owner          contoso-admins (group)
+  Contributor   platform-deploy (service principal)
+  Reader        monitoring-agent
+
+-- Nothing unusual here.` },
+              { name: "Tags", body: `env        prod
+workload   payments-api
+owner      app-team
+region     westeurope` }
             ]
           },
+          {
+            section: "Settings",
+            items: [
+              { name: "Networking", body: `NIC        vm-api-nic (10.2.1.20)
+Subnet     snet-web (spoke-web) — route table: rt-spoke-web
+Public IP  pip-api-legacy (51.105.32.7) — attached to ipconfig1
+
+<span class="t-dim">-- The only workload VM in the estate with a public IP on its own NIC. The migration never asked whether that mattered.</span>` }
+            ]
+          },
+          {
+            section: "Monitoring",
+            items: [
+              { name: "Alerts", body: `0 fired alerts` },
+              { name: "Logs", kql: "WireData | where LocalIP == \"10.2.1.20\" | summarize Flows = count() by Direction, FlowType", body: `App health: healthy (14 days)
+Inbound SYN rate: 2,3xx/min — <span class="t-ok">arriving</span>
+Completed handshakes: <span class="t-bad">0 (since yesterday evening)</span>
+
+<span class="t-dim">-- The app is healthy. The VM is healthy. Everything after the NIC is not.</span>` }
+            ]
+          }
         ]
       },
       {
@@ -1264,47 +1321,16 @@ region     westeurope` }
           {
             section: "Settings",
             items: [
-              { name: "Traffic analytics", body: `SYNs to 51.105.32.7 from 20.72.19.10:   <span class="t-bad">1,204</span>
-SYN-ACKs from 51.105.32.7:                <span class="t-bad">0</span>
+              { name: "Traffic analytics", kql: "AzureNetworkAnalytics_CL | where DestIP_s == \"51.105.32.7\" or SrcIP_s == \"51.105.32.7\" | summarize count() by FlowType_s", body: `Flows to 51.105.32.7 (last hour):
+  inbound   internet clients → vm-api     2,341 SYNs <span class="t-ok">(delivered)</span>
+  outbound  vm-api → internet clients     <span class="t-bad">0 completed</span> — 100% enter next hop 10.0.0.4 (fw-hub) and end there
 
-<span class="t-dim">-- SYNs die against an address nobody answers.</span>`, kql: "AzureNetworkAnalytics_CL | where DestIP_s == \"51.105.32.7\" | summarize count() by FlowType_s" }
-            ]
-          },
-        ]
-      },
-      {
-        name: "vm-api",
-        kind: "Virtual machine",
-        icon: "&#128421;&#65039;",
-        group: "rg-web",
-        menu: [
-          {
-            section: "General",
-            items: [
-              { name: "Overview", body: `VM        vm-api
-State     <span class="t-ok">Running</span> (up 41 days)
-NSG       nsg-api: allow 443 from hub — no deny rules
+Flows from 10.1.4.7 (spoke-prod) → 51.105.32.7:
+  1,977 attempts — all delivered to next hop 10.0.0.4 (fw-hub), none continued
 
-<span class="t-dim">-- The API VM never sees the traffic. This never reaches an NSG.</span>` },
-              { name: "Activity log", body: `(no operations in the last 24 hours)` },
-              { name: "Access control (IAM)", body: `Role assignments (3):
-  Owner          contoso-admins (group)
-  Contributor   platform-deploy (service principal)
-  Reader        monitoring-agent
-
--- Nothing unusual here.` },
-              { name: "Tags", body: `env        prod
-workload   payments-api
-owner      app-team
-region     westeurope` }
+<span class="t-dim">-- The SYNs arrive. Everything else dies at exactly one address. What does the firewall know about any of this?</span>` }
             ]
-          },
-          {
-            section: "Monitoring",
-            items: [
-              { name: "Alerts", body: `0 fired alerts` }
-            ]
-          },
+          }
         ]
       },
       {
@@ -1318,9 +1344,14 @@ region     westeurope` }
               { name: "prod-vm01 (spoke-prod)", body: `<span class="t-prompt">prod-vm01&gt;</span> curl -m 5 https://api.contoso.com/health
 <span class="t-bad">curl: (28) Connection timed out after 5000 ms</span>
 
-<span class="t-dim">-- The spoke's default route sends the traffic to fw-hub, which SNATs it out pip-fw-a… toward 51.105.32.7, an address nobody answers. A hairpin into the void.</span>` }
+<span class="t-dim">-- snet-prod's 0/0 route hands this straight to fw-hub — and fw-hub has nothing that matches it. Check its deny logs.</span>` },
+              { name: "vm-api (spoke-web)", body: `<span class="t-prompt">vm-api&gt;</span> sudo tcpdump -i eth0 -c 4 "tcp[tcpflags] &amp; (tcp-syn|tcp-ack) != 0"
+14:22:01  SYN       51.84.7.203.51442 → 51.105.32.7.443     <span class="t-ok">in</span>
+14:22:01  SYN-ACK   51.105.32.7.443 → 51.84.7.203.51442     <span class="t-bad">out — via 10.0.0.4 (fw-hub), never seen again</span>
+
+<span class="t-dim">-- In through its own public IP, out through the firewall. The handshake's two halves take different roads — only one of them works.</span>` }
             ]
-          },
+          }
         ]
       }
     ]
@@ -1331,32 +1362,32 @@ region     westeurope` }
       kind: "choice",
       label: "Lock 1 · Investigate",
       title: "Find the cause",
-      prompt: "api.contoso.com is unreachable from the internet and from inside spoke-prod. The API VM is healthy. What is the cause?",
+      prompt: "api.contoso.com is unreachable from the internet and from inside spoke-prod. The API VM is healthy and even receives the SYNs. What is the cause?",
       options: [
         {
-          text: "The api public IP never made it to the firewall — its address is orphaned.",
+          text: "Inbound still hits the VM's own public IP directly; its replies ride the new 0/0 route to fw-hub — a flow the firewall never saw and drops.",
           ok: true,
-          why: "Right. Step 9 was skipped: pip-api-legacy is attached to nothing, and its DNAT rule never migrated to fw-hub. Every client — internet or spoke — is knocking on an empty address."
+          why: "Right. The migration moved the route tables but not the VM's public IP: SYNs enter beside the firewall, SYN-ACKs leave through it. fw-hub has no session and no rule for half a conversation it was never part of — so it drops it, by the thousand. Spoke-prod's traffic dies on the way in: no DNAT, no matching rule."
         },
         {
-          text: "The API VM's NSG blocks the firewall's private IP address.",
+          text: "The api public IP was orphaned during the cutover: its DNS name now answers to an address nobody owns anymore.",
           ok: false,
-          why: "The API VM never sees the traffic — the SYNs die against an address nobody answers. This never reaches an NSG."
+          why: "Tempting — but open the pip-api-legacy blade: it's associated to vm-api's NIC, and the VM shows 2,341 half-open sockets. The address answers; the handshakes die."
         },
         {
-          text: "Azure Firewall Premium doesn't support DNAT on Premium tiers.",
+          text: "The API VM's NSG quietly blocks all traffic that arrives from the firewall's private IP address range in the hub.",
           ok: false,
-          why: "It does. The storefront DNAT rule on this very firewall works — customers are buying right now."
+          why: "The NSG allows 443 from any source, and the SYNs demonstrably reach the VM. Nothing at the NIC refuses anything — the refusals happen downstream."
         },
         {
-          text: "spoke-prod's route table still sends traffic to the old NVA.",
+          text: "spoke-prod's route table still sends every packet to the decommissioned NVA instead of the new firewall.",
           ok: false,
-          why: "A good instinct — that's the classic asymmetric-routing trap, and it does exist in this incident (check spoke-web, not spoke-prod). But spoke-prod's route points at fw-hub. The shared cause is the orphaned IP."
+          why: "Check rt-spoke-prod: 0/0 → 10.0.0.4, written during yesterday's cutover. Both route tables point at fw-hub — that's exactly what makes the drops possible."
         }
       ],
       hints: [
-        "Two clients from two directions fail identically. What do they share — the firewall, the API VM, or the address they dial?",
-        "dig says api.contoso.com = 51.105.32.7. Which resource owns that IP right now? Check the firewall's IP configurations."
+        "Two callers fail at the same choke point — and the VM even sees the SYNs. Follow its answers, not its visitors.",
+        "fw-hub's deny logs name the traffic it 'doesn't know'. Why would a healthy firewall not know a flow the internet started?"
       ]
     },
     {
@@ -1364,21 +1395,18 @@ region     westeurope` }
       kind: "steps",
       label: "Lock 2 · Change",
       title: "Fix it",
-      intro: "Republish api.contoso.com through Azure Firewall. DNS for api.contoso.com points at 51.105.32.7 (pip-api-legacy); the API VM is 10.2.1.20 in spoke-web. DNS TTLs are 5 minutes — keep the same IP if you can.",
+      intro: "Republish api.contoso.com through Azure Firewall. api.contoso.com resolves to 51.105.32.7 (pip-api-legacy — today attached to the API VM's NIC); the API VM is 10.2.1.20 in spoke-web, whose 0/0 route already points at fw-hub. DNS TTLs are 5 minutes — keep the same IP if you can.",
       stages: [
         {
           prompt: "First move?",
           options: [
             {
-              text: "Update api.contoso.com's DNS record to point at pip-fw-a.",
-              ok: false,
-              why: "You'd move the target to an IP with no DNAT rule for the API. Customers would reach the firewall and bounce off a rule that doesn't exist — plus wait out the TTL. Damage."
-            },
-            {
-              text: "Associate pip-api-legacy with Azure Firewall as an IP configuration.",
+              text: "Move pip-api-legacy off the VM's NIC onto fw-hub as a new IP configuration.",
               ok: true,
-              why: "Keep the address, move the ownership. Now fw-hub answers on 51.105.32.7 — and since the IP never changed, DNS and clients need to learn nothing new.",
-              output: `<span class="t-prompt">$</span> az network firewall ip-config create -g rg-hub --azure-firewall fw-hub \\
+              why: "The half of step 9 nobody knew it had. The address keeps its identity and changes hands: fw-hub now answers 51.105.32.7, DNS and clients learn nothing new — and the VM no longer publishes itself beside the firewall it sits behind.",
+              output: `<span class="t-prompt">$</span> az network nic ip-config update -g rg-web --nic-name vm-api-nic \\
+    -n ipconfig1 --set publicIPAddress=null      (dissociate pip-api-legacy)
+<span class="t-prompt">$</span> az network firewall ip-config create -g rg-hub --azure-firewall fw-hub \\
     -n ipconfig2 --public-ip-address pip-api-legacy
 {
   "name": "ipconfig2",
@@ -1387,24 +1415,29 @@ region     westeurope` }
 }`
             },
             {
-              text: "Attach pip-api-legacy straight to the API VM's network interface.",
+              text: "Remove the 0/0 route from snet-web so the VM's replies go straight out its own NIC again.",
               ok: false,
-              why: "That publishes the API around the firewall that security spent six months putting in front of it. Expect a short conversation with the CISO. Damage."
+              why: "It would restore the handshake — by unpublishing the API from the inspection path you just spent six months building. Every reply would bypass the firewall. Damage."
+            },
+            {
+              text: "Update api.contoso.com's DNS record to point at pip-fw-a (20.72.19.10) instead.",
+              ok: false,
+              why: "You'd point customers at a firewall with no rule for the API, and pay a TTL wait for the privilege. The IP isn't the problem — its ownership is."
+            },
+            {
+              text: "Restart the API VM to clear the half-open connection backlog.",
+              ok: false,
+              why: "The app isn't stuck; its answers are being dropped one hop away. A restart resets counters, not routes."
             }
           ]
         },
         {
-          prompt: "The firewall owns the IP now. Traffic arrives on 51.105.32.7 — then what?",
+          prompt: "fw-hub owns 51.105.32.7 now. Internet SYNs arrive at the firewall — then what?",
           options: [
-            {
-              text: "Add a network rule allowing 443 inbound to spoke-web.",
-              ok: false,
-              why: "A network rule can't translate the destination — the packets are addressed to 51.105.32.7, which the firewall itself now owns. Without DNAT they go nowhere."
-            },
             {
               text: "Add a DNAT rule on fw-hub: 51.105.32.7:443 → 10.2.1.20:443.",
               ok: true,
-              why: "The missing half of step 9. Inbound 443 to the legacy IP now lands on the API VM through the firewall — inspected, logged, exactly what security signed off on.",
+              why: "Now the address means something at the firewall: inbound 443 translates to the API VM — inspected, logged, exactly what security signed off on.",
               output: `<span class="t-prompt">$</span> az network firewall nat-rule create -g rg-hub --azure-firewall fw-hub \\
     --collection-name rc-api-dnat --name api --protocols TCP \\
     --destination-addresses 51.105.32.7 --destination-ports 443 \\
@@ -1412,32 +1445,48 @@ region     westeurope` }
 'Succeeded'`
             },
             {
-              text: "Disable the WAF/inspection profile for api.contoso.com to simplify the path.",
+              text: "Add a network rule allowing 443 inbound to spoke-web instead of a NAT rule.",
               ok: false,
-              why: "The inspection profile isn't blocking anything — there was no rule to inspect until now. You're dismantling security to fix plumbing. Damage."
+              why: "A network rule can't translate the destination — 51.105.32.7 is the firewall's own address now, so the packets simply stop there."
+            },
+            {
+              text: "Widen the API VM's NSG to make sure nothing at the VM is blocking.",
+              ok: false,
+              why: "The NSG already allows 443 from any source, and SYNs arrived all night. Widening it changes nothing except the last line of defense."
+            },
+            {
+              text: "Nothing else — the firewall owns the IP, so traffic will reach the API from now on.",
+              ok: false,
+              why: "Owning the address isn't forwarding to the service. Without a translation rule, 51.105.32.7 now ends at the firewall — where SYNs die one hop later than before."
             }
           ]
         },
         {
-          prompt: "Internet customers reach the API again. But spoke-prod's app still times out — its traffic to 51.105.32.7 SNATs out the firewall and comes back. How do you make spoke-to-spoke-via-public-IP work?",
+          prompt: "Internet customers can reach the API through the firewall. What about the payments app in spoke-prod — its traffic to 51.105.32.7 rides the default route into fw-hub too?",
           options: [
             {
-              text: "It can't work — tell the developers to call the private IP directly.",
-              ok: false,
-              why: "Wrong: it does work when both legs ride the same firewall (a supported hairpin through DNAT+SNAT). And hardcoding IPs buys a future incident. One spoke is still misrouted — check it."
-            },
-            {
-              text: "Fix spoke-web's route table so both legs traverse fw-hub symmetrically.",
+              text: "It already works — the DNAT rule matches the spoke's traffic, and the 0/0 route sends both hairpin legs through fw-hub.",
               ok: true,
-              why: "The other skipped step. spoke-web's default route still pointed at the dead NVA (10.0.1.9), so the API's replies left spoke-web toward a ghost. Now both legs hairpin through fw-hub symmetrically.",
-              output: `<span class="t-prompt">$</span> az network route-table route update -g rg-web --route-table rt-spoke-web \\
-    -n default-udr --next-hop-type VirtualAppliance --next-hop-ip-address 10.0.0.4
-spoke-web default route: 10.0.1.9 (decommissioned NVA) → <span class="t-ok">10.0.0.4 (fw-hub)</span>`
+              why: "One rule, two callers: spoke traffic to the firewall's own address DNATs on the way in, the VM's reply follows the 0/0 route back through the firewall, and the session un-translates on the way out. Symmetric at last — and logged end to end.",
+              output: `<span class="t-prompt">prod-vm01&gt;</span> curl -m 5 https://api.contoso.com/health
+<span class="t-ok">HTTP/2 200</span>  — 10.1.4.7 → fw-hub → DNAT → 10.2.1.20 → reply via fw-hub → 10.1.4.7
+
+<span class="t-prompt">$</span> (fw-hub logs)   DNAT  10.1.4.7 → 51.105.32.7:443 → 10.2.1.20:443   hits: 1,102 and climbing`
             },
             {
-              text: "Remove spoke-web's route table entirely so replies go straight out.",
+              text: "Add a network rule allowing spoke-prod → spoke-web on 443 as well, just to be safe.",
               ok: false,
-              why: "Without a UDR, spoke-web replies out its own subnet route — asymmetric routing by design. The firewall would see one half of every conversation and drop it. Damage."
+              why: "The DNAT rule already permits the translated flow — extra rules only widen the hole. Restraint is also a change."
+            },
+            {
+              text: "It can't work through a firewall — tell the developers to hardcode the private IP 10.2.1.20 in the app's config instead.",
+              ok: false,
+              why: "This exact hairpin is supported and now symmetric, so hardcoding private IPs buys the next incident for nothing. One rule already covers both callers."
+            },
+            {
+              text: "Move the payments app into spoke-web so the traffic never leaves a VNet.",
+              ok: false,
+              why: "Re-architecting workloads to dodge a route table is not tonight's fix — and the firewall still wouldn't know 51.105.32.7."
             }
           ]
         },
@@ -1445,34 +1494,42 @@ spoke-web default route: 10.0.1.9 (decommissioned NVA) → <span class="t-ok">10
           prompt: "The migration is done for real this time. What closes it out?",
           options: [
             {
-              text: "Power off the old NVA and hand its subnet to the new firewall's management network.",
+              text: "Verify both callers, confirm the deny logs went quiet, and turn step 9 into a real inventory — every public IP, wherever it lives.",
+              ok: true,
+              why: "Prove both paths, then close the gap that hid the cause: 'migrate public IPs' meant nothing without a list of what to migrate. Every public IP — the firewall's and the VMs' — gets a line and a sign-off.",
+              output: `<span class="t-prompt">$</span> curl -m 5 https://api.contoso.com/health   (internet)
+<span class="t-ok">HTTP/2 200</span>
+<span class="t-prompt">prod-vm01&gt;</span> curl -m 5 https://api.contoso.com/health
+<span class="t-ok">HTTP/2 200</span>
+<span class="t-prompt">$</span> (fw-hub logs, last 10 min)   DNAT 51.105.32.7:443 → 10.2.1.20:443   hits: 617
+                              Deny  10.2.1.20 → internet:443            hits: <span class="t-ok">0</span>
+Runbook updated: step 9 now lists every public IP in the landing zone —
+NIC-attached ones included — with its firewall IP configuration and DNAT rule,
+plus a post-cutover check of the deny logs from every spoke.`
+            },
+            {
+              text: "Power off the old NVA and hand its management subnet over to the new firewall as the final decommission step.",
               ok: false,
               why: "Retiring the NVA is fine eventually — but handing over subnets is an unreviewed change, and the incident isn't proven yet. One thing at a time."
             },
             {
-              text: "Verify the API end-to-end from both callers, then fix the runbook's step 9.",
-              ok: true,
-              why: "Prove both paths, then make step 9 impossible to skip again. An address inventory is part of the migration, not an appendix to it.",
-              output: `<span class="t-prompt">$</span> curl -m 5 https://api.contoso.com/health   (internet)
-<span class="t-ok">HTTP/2 200</span>
-<span class="t-prompt">$</span> curl -m 5 https://api.contoso.com/health   (spoke-prod VM)
-<span class="t-ok">HTTP/2 200</span>  — via fw-hub SNAT → DNAT → 10.2.1.20
-Runbook updated: step 9 now lists every public IP, its firewall IP configuration,
-and its DNAT rule — with a post-migration check per spoke route table.`
-            },
-            {
-              text: "Nothing — the cause is obvious now that you've seen it.",
+              text: "Nothing further — the cause is obvious now, and the firewall owning the address speaks for itself.",
               ok: false,
               why: "Obvious after diagnosis is not verified after repair. Inventory, verify, write it down."
+            },
+            {
+              text: "Snapshot the API VM first so there's a quick rollback path if the fix starts misbehaving later.",
+              ok: false,
+              why: "The fix touched network plumbing, not the VM — a snapshot proves nothing and restores nothing about routes or rules."
             }
           ]
         }
       ],
       hints: [
-        "DNS gives you the address; check who owns it. The firewall's IP configurations list everything it answers on.",
-        "Owning the IP isn't forwarding to the API. DNAT translates the destination to the VM.",
-        "The internet path works but spoke-prod still fails: replies take a different route than requests. One spoke's route table still names the dead NVA.",
-        "Prove both callers, then make the runbook cover addresses — not just rules."
+        "DNS gives you the address; check who owns it — the blade will surprise you — and then ask who owns the VM's replies.",
+        "The firewall owning the IP isn't forwarding to the API. Something has to translate the destination.",
+        "Internet callers work, and the spoke's traffic also enters the firewall — which rule does it match now?",
+        "Prove both callers, watch the deny logs go quiet — then ask why a runbook step can be 'done' with an address left behind."
       ]
     },
     {
@@ -1486,24 +1543,31 @@ and its DNAT rule — with a post-migration check per spoke route table.`
           prompt: "Pick your test:",
           options: [
             {
+              text: "curl from both callers, and check the DNAT and deny logs on fw-hub.",
+              ok: true,
+              why: "Both call paths, plus the firewall's own accounting — proof the traffic rides through it, not around it, and that the drops have stopped.",
+              output: `<span class="t-prompt">$</span> curl -m 5 https://api.contoso.com/health            <span class="t-ok">200</span>  (internet)
+<span class="t-prompt">prod-vm01&gt;</span> curl -m 5 https://api.contoso.com/health      <span class="t-ok">200</span>  (spoke-prod)
+
+<span class="t-prompt">$</span> (fw-hub logs, last 10 min)
+     DNAT  51.105.32.7:443 → 10.2.1.20:443    hits: 617
+     Deny  10.2.1.20 → internet :443          hits: <span class="t-ok">0</span>
+     Deny  10.1.4.7  → 51.105.32.7 :443       hits: <span class="t-ok">0</span>`
+            },
+            {
               text: "Show that fw-hub's health state is green in the portal.",
               ok: false,
-              why: "The firewall was green all night. Healthy middleboxes never proved a broken route."
+              why: "The firewall was green all night — including while it dropped 4,000 flows an hour. Healthy never proved a path."
             },
             {
               text: "RDP into the API VM and run curl against localhost.",
               ok: false,
-              why: "The VM can always reach itself. That tests the API, not the path."
+              why: "The VM can always reach itself. That tests the app, not the route."
             },
             {
-              text: "curl the API from both callers, and check the DNAT logs.",
-              ok: true,
-              why: "Both call paths, plus the translation logs — proof the traffic rides the firewall, not around it.",
-              output: `<span class="t-prompt">$</span> curl -m 5 https://api.contoso.com/health            <span class="t-ok">200</span>  (internet)
-<span class="t-prompt">prod-vm01&gt;</span> curl -m 5 https://api.contoso.com/health      <span class="t-ok">200</span>  (spoke-prod)
-
-<span class="t-prompt">$</span> (fw-hub logs)  DNAT 51.105.32.7:443 → 10.2.1.20:443   hits: 2,314
-                SNAT 10.1.4.7 → 20.72.19.10:443               hits: 1,102`
+              text: "nslookup api.contoso.com from both callers to confirm resolution.",
+              ok: false,
+              why: "Resolution never changed — 51.105.32.7 all night. DNS was the one thing that always worked."
             }
           ]
         },
@@ -1511,19 +1575,24 @@ and its DNAT rule — with a post-migration check per spoke route table.`
           prompt: "Which result closes the incident?",
           options: [
             {
-              text: "Both callers get 200, and the DNAT translation shows in the firewall logs.",
+              text: "Both callers get 200, DNAT logs show 51.105.32.7:443 from both sources, and the reply denies have stopped.",
               ok: true,
-              why: "Both callers, one firewall, one rule path, logged. Lock open."
+              why: "Both callers, one firewall, one rule path, logged — and the drops that named the cause are gone. Lock open."
             },
             {
-              text: "The internet curl returns 200; spoke-prod's curl still times out.",
+              text: "The internet curl returns 200; spoke-prod's curl still times out on its side of the hub.",
               ok: false,
-              why: "That's half an escape — it's the asymmetric spoke route again. Never close on half the evidence."
+              why: "That's half an escape — the spoke hairpin isn't riding the rule. Never close on half the evidence."
             },
             {
-              text: "Both curls return 200, but the firewall logs show no traffic for 51.105.32.7.",
+              text: "Both curls return 200, but the firewall logs show no traffic at all for 51.105.32.7 tonight.",
               ok: false,
               why: "Then traffic is bypassing the firewall — a silent security finding, not a success."
+            },
+            {
+              text: "The API VM shows zero half-open sockets, but nobody has retested from an outside caller yet.",
+              ok: false,
+              why: "Clean counters describe the absence of a symptom, not the presence of a working path. Retest from both callers."
             }
           ]
         }
@@ -1535,9 +1604,9 @@ and its DNAT rule — with a post-migration check per spoke route table.`
     }
   ],
   debrief: {
-    happened: "The NVA-to-Azure-Firewall migration moved the rules but not all of the addresses: the public IP that published api.contoso.com (pip-api-legacy) was never associated with the new firewall, and its DNAT rule never migrated. DNS pointed at an IP nobody owned. A second gap left spoke-web's default route aimed at the decommissioned NVA, so spoke-to-spoke traffic via the public IP hairpinned through the firewall one way and died on the way back.",
-    fix: "Associate the legacy public IP with Azure Firewall as an additional IP configuration, migrate its DNAT rule, and make sure every spoke's default route points at the firewall so both legs of hairpinned flows (spoke-to-spoke via the firewall's public DNAT) traverse it symmetrically. Keeping the original public IP means DNS and clients need no changes.",
-    prevent: "Firewall migrations need an address inventory, not just a rule export: public IPs, IP configurations, DNAT rules and route tables are one system. Test from every traffic source (internet and each spoke), and make “verify spoke UDRs” a numbered runbook step. An IP with no owner is an outage with a date on it.",
+    happened: "The NVA-to-Azure-Firewall migration moved the rules and the spoke route tables, but never inventoried public IPs attached to VMs: vm-api kept publishing itself on pip-api-legacy while its subnet's new default route sent all egress — including its replies — to fw-hub. Inbound SYNs still arrived directly at the VM via its public IP, but every SYN-ACK was routed to a firewall that had no session and no rule for them: asymmetric by construction, dropped by the thousand. Spoke-prod's traffic to the same address died on the way in — no DNAT, no matching rule.",
+    fix: "Publish through the firewall, not beside it: move pip-api-legacy onto fw-hub as an IP configuration and add its DNAT rule. The existing 0/0 route then makes every leg — internet inbound, spoke hairpin, VM replies — traverse the firewall symmetrically. Keeping the same public IP means DNS and clients need no changes.",
+    prevent: "A firewall migration inventories addresses, not just rules: every public IP in the landing zone — the firewall's and the VMs' — needs a decision: move it to the firewall, or document why it stays. Watch the deny logs right after cutover, not eight hours later, and test from every traffic source. An address that still receives traffic but can no longer answer is invisible until a customer tries to use it.",
     links: [
       { label: "Tutorial: DNAT with Azure Firewall", url: "https://learn.microsoft.com/azure/firewall/tutorial-firewall-dnat" },
       { label: "Azure Firewall features (multiple public IPs)", url: "https://learn.microsoft.com/azure/firewall/features" },
