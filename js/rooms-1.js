@@ -6,23 +6,23 @@
 GAME.rooms.push({
   id: "appgw",
   num: 1,
-  name: "The Midnight Certificate",
-  topic: "Azure Front Door · Application Gateway · TLS",
+  name: "The Silent 500",
+  topic: "Azure Front Door · Application Gateway",
   difficulty: "Medium",
   par: 360,
-  runHint: "Start with what a customer sees, then work backwards: the x-azure-ref header tells you who answered. Front Door's origin config and origin health view tell you what sits behind it — and what it dials.",
+  runHint: "Start with what a customer sees, then work backwards from who answered.",
   briefing: [
-    "00:47, Tuesday night. Users report shop.contoso.com returning a plain 500. The alert storm started eight minutes ago.",
+    "00:47, Tuesday night. Users report shop.contoso.com returning a plain 500. The alert storm started forty-two minutes ago.",
     "The app team says the app is healthy — every dashboard green. Nobody has deployed since Friday.",
     "Marta messages: “Healthy apps don't serve 500s to every customer. Something is refusing to serve and it isn't telling us why. Find it, fix it without making things worse, and prove it before the 01:15 status update.”",
     "Open the three locks: find the cause, apply the fix, prove it works. Wrong moves cost you."
   ],
   portal: {
     home: `Subscription: Contoso-Production (pay-as-you-go) · West Europe
-All resources: 23 · <span class="t-bad">1 service health event: shop.contoso.com availability (active, since 00:39)</span>
+All resources: 23 · <span class="t-bad">1 service health event: shop.contoso.com availability (active, since 00:05)</span>
 
 <span class="t-dim">-- Pick a resource on the left to investigate. Clues and dead ends both live in here.</span>`,
-    alert: { title: "Availability — shop.contoso.com is failing (HTTP 500)", detail: "Front Door is serving 500s to all customers. Backend and origin health under investigation.", time: "fired 00:39 · Service health" },
+    alert: { title: "Availability — shop.contoso.com is failing (HTTP 500)", detail: "Front Door is serving 500s to all customers. Backend and origin health under investigation.", time: "fired 00:05 · Service health" },
     resources: [
       {
         name: "afd-shop",
@@ -73,14 +73,14 @@ origin host header      origin-shop.contoso.net
 protocol / port         HTTPS / 443
 certificate name check  Enabled
 
-<span class="t-dim">-- Re-encrypt: HTTPS all the way to the App Gateway — a second TLS handshake, a second certificate.</span>` },
+<span class="t-dim">-- Protocol and port here apply to the edge-to-origin leg, not the customer leg.</span>` },
               { name: "Origin health", body: `origin                    appgw-shop
 state                     <span class="t-bad">UNHEALTHY</span>
 probe success rate (5m)   <span class="t-bad">0%</span>
 last probe                10 seconds ago
 error detail              — (none shown)
 
-<span class="t-dim">-- Front Door reports THAT the origin is unreachable — never WHY. The why is your job.</span>` },
+<span class="t-dim">-- Probes run every 60s; three consecutive failures mark the origin down.</span>` },
               { name: "WAF policy", body: `Mode                   Prevention
 OWASP 3.2 ruleset      Enabled (all rule groups)
 Blocked requests (1h)  <span class="t-ok">0</span>` }
@@ -90,7 +90,7 @@ Blocked requests (1h)  <span class="t-ok">0</span>` }
             section: "Monitoring",
             items: [
               { name: "Alerts", body: `1 fired alert (active):
-  og-shop origin health — Degraded    fired 00:39
+  og-shop origin health — Degraded    fired 00:05
 
 <span class="t-dim">-- A green dashboard everywhere else — and one red light here.</span>` },
               { name: "Logs", body: `500   14,203
@@ -133,14 +133,14 @@ region     westeurope` }
             items: [
               { name: "Backend health", body: `pool 'vmss-shop': <span class="t-ok">4/4 targets Healthy</span> — "Probe OK, Http 200"
 
-<span class="t-dim">-- The app and the gateway's backends are perfectly healthy. The failure is in front of them — and behind the customer.</span>` },
+<span class="t-dim">-- All four targets answer 200 on /healthz, same as the last 24 hours.</span>` },
               { name: "Listeners", body: `Listener           https-443 (HTTPS)
 Protocol           HTTPS, port 443
 Certificate        origin-shop-contoso-net
 Secret URI         https://kv-contoso-night.vault.azure.net/certificates/origin-shop-contoso-net
 Version pinned?    No — resolves to the newest version
 
-<span class="t-dim">-- The certificate the gateway presents to Front Door comes from Key Vault.</span>` },
+<span class="t-dim">-- One listener on 443; the secret reference is not pinned to a version.</span>` },
               { name: "HTTP settings", body: `appgw-httpsettings:  protocol HTTPS · port 443 · probe /healthz (30s) · cookie affinity off` },
               { name: "SSL certificates", body: `1 certificate attached:
   origin-shop-contoso-net — source: Key Vault (kv-contoso-night)
@@ -175,7 +175,7 @@ Soft delete    90 days` },
               { name: "Activity log", body: `2026-11-30 09:12   Certificates/import   certbot   shop-contoso-com (new version)
 (no further operations — last 9 days)
 
-<span class="t-dim">-- One certificate was renewed on schedule last month. Only one.</span>` },
+<span class="t-dim">-- Certificates/import is the only certificate operation in this window.</span>` },
               { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
   Contributor   platform-deploy (service principal)
@@ -267,13 +267,19 @@ region     westeurope` }
 &lt; (unbranded error page — no HTML from the app, no hint of why)
 
 <span class="t-dim">-- Front Door answered (x-azure-ref) — not the app. By itself, the 500 tells you almost nothing.</span>` },
-              { name: "origin host", body: `<span class="t-prompt">$</span> curl -v https://origin-shop.contoso.net
+              { name: "network checks", body: `<span class="t-prompt">$</span> curl -v https://origin-shop.contoso.net
 * Connected to origin-shop.contoso.net (20.72.19.201) port 443
 * TLSv1.3 (IN), TLS alert, certificate expired (55):
 <span class="t-bad">* SSL certificate problem: certificate has expired</span>
 <span class="t-bad">curl: (60) SSL peer certificate or SSH remote key is not OK</span>
 
-<span class="t-bad">-- THERE it is. The certificate the App Gateway presents to Front Door expired at 23:59:59 last night.</span>` }
+<span class="t-dim">-- The origin host presents its own certificate during the handshake. The vault lists every certificate and its expiry date.</span>` },
+              { name: "dns check", body: `<span class="t-prompt">$</span> dig +short shop.contoso.com
+13.107.236.10
+<span class="t-prompt">$</span> dig +short origin-shop.contoso.net
+20.72.19.201
+
+<span class="t-dim">-- Both hostnames resolve to routable addresses.</span>` }
             ]
           },
         ]
@@ -296,7 +302,7 @@ region     westeurope` }
         {
           text: "A Front Door routing change broke the path between customers and the backend pool.",
           ok: false,
-          why: "The Front Door config hasn't changed in weeks — and the probe logs point at TLS to the origin, not at routing."
+          why: "The Front Door config hasn't changed in weeks — and the origin health probe is failing, not the route."
         },
         {
           text: "The WAF on the App Gateway is blocking Front Door's origin health probes.",
@@ -311,7 +317,7 @@ region     westeurope` }
       ],
       hints: [
         "A 500 served by the edge means the edge couldn't get an answer from its origin. What sits between Front Door and the app — and does it have its own TLS handshake?",
-        "TLS to the site is fine — but TLS to the ORIGIN is a different handshake with a different certificate. Curl the origin yourself and check what it serves."
+        "The edge dials the origin hostname itself, over HTTPS. The terminal has a second session — run it."
       ]
     },
     {
@@ -322,7 +328,7 @@ region     westeurope` }
       intro: "You know what expired. The CA issued a fresh certificate an hour ago — serve it without dropping anyone.",
       stages: [
         {
-          prompt: "Before you touch anything, what confirms the diagnosis from the edge's side?",
+          prompt: "Before you touch anything, which view shows the edge's own verdict on the origin?",
           options: [
             {
               text: "The app's deployment history — roll back whatever shipped today.",
@@ -345,7 +351,7 @@ region     westeurope` }
           ]
         },
         {
-          prompt: "The probe says “certificate expired” — but which certificate, and where does it live?",
+          prompt: "Your curl to the origin says “certificate expired” — but which certificate, and where does it live?",
           options: [
             {
               text: "The front cert in Front Door — its secret or Key Vault reference.",
@@ -376,10 +382,10 @@ region     westeurope` }
           ]
         },
         {
-          prompt: "The CA issued a fresh origin certificate. How do you get it served?",
+          prompt: "The CA issued a fresh origin certificate. Serve it tonight — without giving up Key Vault rotation for next year.",
           options: [
             {
-              text: "Import it as a new Key Vault version, then refresh the listener's reference.",
+              text: "Import it into the vault as a new version, then refresh the listener.",
               ok: true,
               why: "The listener follows the secret without a pinned version — the gateway serves the new certificate, and Front Door's probes recover on the next cycle. No downtime, no listener surgery.",
               output: `<span class="t-prompt">$</span> az keyvault certificate import --vault-name kv-contoso-night \\
@@ -525,10 +531,10 @@ GAME.rooms.push({
   topic: "Governance · Azure Policy · Private Endpoint DNS · isolated VNet",
   difficulty: "Hard",
   par: 480,
-  runHint: "Resolve from both sides, then ask which private DNS zone each VNet is linked to. The PEP's DNS configuration — and what it pointed at before Friday — is the heart of it.",
+  runHint: "Resolve from both sides, then ask which private DNS zone each VNet is linked to.",
   briefing: [
     "01:32. Payments can't reach prod-sql since Friday evening. Your jumpbox in the hub resolves the database fine — and connects.",
-    "The connectivity team's central-DNS initiative went live Friday: every PEP's zone group should now include the central private DNS zone. The payments app lives on vnet-isolated — no peering to the hub, no routing intent — and it has always resolved through its own team zone in rg-data.",
+    "The connectivity team's central-DNS initiative went live Friday. The payments app lives on vnet-isolated — no peering to the hub, no routing intent.",
     "Marta messages: “It works from here. It doesn't work from there. So the truth is somewhere in between.” Find it, fix it, prove it."
   ],
   portal: {
@@ -594,7 +600,7 @@ Custom DNS configs   prod-sql.privatelink.database.windows.net → 10.0.2.10
             { name: "Activity log", body: `2026-12-04 17:44:10   privateDnsZoneGroups/write   policy-remediation   "replace zone config: rg-data → central"   Succeeded
 (no operations since)
 
-<span class="t-warn">-- Friday's remediation didn't add the central zone — it swapped the existing one out.</span>` },
+<span class="t-dim">-- One remediation write at 17:44, 24 minutes after the initiative was assigned.</span>` },
             { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
   Contributor   governance-pipeline (service principal)
@@ -605,6 +611,7 @@ Custom DNS configs   prod-sql.privatelink.database.windows.net → 10.0.2.10
             { name: "DNS configuration", body: `Private DNS zone groups:
   default → privatelink.database.windows.net
             (central zone — rg-connectivity)      status: Succeeded
+  Zone groups (1 of up to 5)
 
 <span class="t-warn">Previous config (until Friday): privatelink.database.windows.net (rg-data) — replaced.</span>
 
@@ -642,7 +649,7 @@ vnet-spoke-payroll    registration: Completed
 vnet-spoke-web        registration: Completed
 … 8 links in total
 
-<span class="t-warn">-- Every hub-connected VNet is here. One isolated VNet isn't — and can't be, by design.</span>` },
+<span class="t-dim">-- Eight links, all registration Completed.</span>` },
             { name: "Records", body: `A record sets (excerpt):
   prod-sql     → 10.0.2.10   (auto-maintained via zone group: pep-prod-sql)
   payroll-db   → 10.0.4.5
@@ -668,7 +675,7 @@ VNet links:           1
             { name: "Activity log", body: `2026-12-04 17:44:12   privateDnsZones/A/delete   policy-remediation   "prod-sql"   Succeeded
 (no operations since)
 
-<span class="t-warn">-- Auto-cleanup: when the zone group config was replaced, the record moved with it.</span>` },
+<span class="t-dim">-- The delete at 17:44:12 was performed by policy-remediation, not by a user.</span>` },
             { name: "Access control (IAM)", body: `Role assignments (2):
   Owner          contoso-admins (group)
   Contributor   data-team (group)
@@ -684,7 +691,7 @@ VNet links:           1
   bi-db         → 10.0.2.11
   analytics-db  → 10.0.2.12
 
-<span class="t-bad">-- prod-sql isn't here anymore. Its record moved to the central zone on Friday.</span>` },
+<span class="t-dim">-- 13 record sets. The Activity log shows one A-record delete on Friday at 17:44:12.</span>` },
           ]},
         ]
       },
@@ -712,10 +719,47 @@ Private zone links   privatelink.database.windows.net (rg-data)
           { section: "Settings", items: [
             { name: "DNS servers", body: `(default — Azure-provided DNS)
 
--- Apps ask 168.63.129.16, which answers private zones from this VNet's
--- own linked zones. Peering and routing intent play no part in it.` },
+-- Default configuration, unchanged for months.` },
             { name: "VNet links", body: `privatelink.database.windows.net (rg-data)   — the only private zone linked to this VNet` },
             { name: "Subnets", body: `snet-app    10.9.1.0/24   NSG: nsg-app-legacy` },
+          ]},
+        ]
+      },
+      {
+        name: "nsg-app-legacy",
+        kind: "Network security group",
+        icon: "&#128737;&#65039;",
+        group: "rg-data",
+        menu: [
+          { section: "General", items: [
+            { name: "Overview", body: `Network security group   nsg-app-legacy
+Subnet                   snet-app (vnet-isolated)
+Custom rules             2 (1 inbound · 1 outbound)
+
+<span class="t-dim">-- Last edited nine months ago — long before Friday.</span>` },
+            { name: "Activity log", body: `2026-03-14 10:02:33   networkSecurityGroups/write   legacy-apps   "add AllowAppMonitor"   Succeeded
+(no operations since)
+
+<span class="t-dim">-- Nothing changed here on Friday.</span>` },
+            { name: "Access control (IAM)", body: `Role assignments (2):
+  Owner          contoso-admins (group)
+  Contributor   legacy-apps (group)
+
+<span class="t-dim">-- Nothing unusual here.</span>` },
+            { name: "Tags", body: `env        prod\nworkload   payments\nowner      legacy-apps\nregion     westeurope` },
+          ]},
+          { section: "Settings", items: [
+            { name: "Inbound security rules", body: `Priority   Name               Port    Source           Action
+150        AllowAppMonitor    8080    10.9.1.0/24      Allow
+65000      AllowVnetInBound  Any     VirtualNetwork   Allow
+65001      AllowAzureLoadBalancerInBound  Any  AzureLoadBalancer  Allow
+
+<span class="t-dim">-- Inbound: allow rules only, no custom deny.</span>` },
+            { name: "Outbound security rules", body: `Priority   Name               Port    Destination      Action
+120        AllowSql1433       1433    Any              Allow
+65000      AllowVnetOutBound  Any     VirtualNetwork   Allow
+
+<span class="t-dim">-- Outbound 1433 is allowed. No custom deny.</span>` },
           ]},
         ]
       },
@@ -745,7 +789,7 @@ Compliance    <span class="t-ok">27/27 compliant</span> (3 remediations complete
 2026-12-04 17:41:02   modify PEP zone group (pep-cache): rg-data → central        <span class="t-bad">Succeeded</span>
 2026-12-04 17:41:04   modify PEP zone group (pep-reports): rg-data → central     <span class="t-bad">Succeeded</span>
 
-<span class="t-warn">-- Every task green. Every PEP compliant. Every one of them lost its team-zone record.</span>` },
+<span class="t-dim">-- Three remediations, three different PEPs, all within four minutes. All Succeeded.</span>` },
           ]},
         ]
       },
@@ -761,7 +805,7 @@ Server:  UnKnown (168.63.129.16)
 Name:    prod-sql.database.windows.net
 <span class="t-bad">Address:  20.105.213.115</span>
 
-<span class="t-bad">-- The VNet's linked zone has no record, so Azure DNS falls back to the public answer.</span>` },
+<span class="t-dim">-- A public IP, for a server whose public network access is Disabled.</span>` },
             { name: "jumpbox (vnet-hub)", body: `<span class="t-prompt">jumpbox&gt;</span> nslookup prod-sql.database.windows.net
 Server:  UnKnown (168.63.129.16)
 
@@ -771,7 +815,7 @@ Name:    prod-sql.database.windows.net
 <span class="t-prompt">jumpbox&gt;</span> Test-NetConnection prod-sql.database.windows.net -Port 1433
 RemoteAddress: 10.0.2.10   TcpTestSucceeded: <span class="t-ok">True</span>
 
-<span class="t-dim">-- Same subscription. Same database. Same Azure DNS. Two different zone-link lists.</span>` },
+<span class="t-dim">-- Both queries went to 168.63.129.16.</span>` },
           ]},
         ]
       },
@@ -791,7 +835,7 @@ RemoteAddress: 10.0.2.10   TcpTestSucceeded: <span class="t-ok">True</span>
           why: "Public network access has been Disabled the whole time — and it wouldn't explain two different answers for two different VNets."
         },
         {
-          text: "The policy overwrote the PEP's zone group — the record moved out of the isolated VNet's zone.",
+          text: "The policy's remediation replaced the PEP's zone group — the record moved to the central zone.",
           ok: true,
           why: "Right. The remediation was meant to ADD the central zone to the PEP's zone group; instead its modify effect REPLACED the existing config. The A record moved to the central zone, and the team zone the isolated VNet resolves through lost it. The VNet itself was never touched — it still has its DNS; it just lost the record."
         },
@@ -807,7 +851,7 @@ RemoteAddress: 10.0.2.10   TcpTestSucceeded: <span class="t-ok">True</span>
         }
       ],
       hints: [
-        "Both VNets use the same Azure DNS. The difference is which private zones each one is linked to.",
+        "One console is in vnet-isolated, the other in the hub. Run the same query in both.",
         "The PEP and the central zone both look healthy. Where did the record live on Thursday — and where does it live now?"
       ]
     },
@@ -859,7 +903,7 @@ Name:    prod-sql.database.windows.net   →   <span class="t-ok">10.0.2.10</spa
               why: "The zone's link and registration state are Completed and healthy. What's missing isn't registration — it's the record itself."
             },
             {
-              text: "vnet-isolated resolves only via the team zone — and that zone lost the record.",
+              text: "The only zone vnet-isolated resolves through no longer has the record.",
               ok: true,
               why: "Right. The record didn't vanish — it moved, when the zone group was overwritten. The isolated VNet resolves through the team zone and nothing else; Friday's remediation emptied the only shelf it can reach.",
               output: `<span class="t-prompt">$</span> az network private-dns record-set a show -g rg-data \\
@@ -873,7 +917,7 @@ Name:    prod-sql.database.windows.net   →   <span class="t-ok">10.0.2.10</spa
           ]
         },
         {
-          prompt: "Restore the record for vnet-isolated tonight — compliantly:",
+          prompt: "Restore resolution for vnet-isolated — in a way that still holds if the PEP's IP changes:",
           options: [
             {
               text: "Re-create the A record by hand in the team zone and move on.",
@@ -908,7 +952,7 @@ Name:    prod-sql.database.windows.net
           ]
         },
         {
-          prompt: "Payments is resolving again. What stops the policy from doing this again next week?",
+          prompt: "Payments is resolving again. What stops the next PEP from losing its team-zone record?",
           options: [
             {
               text: "Exempt pep-prod-sql from the central-DNS initiative permanently.",
@@ -939,7 +983,7 @@ Alert created: Microsoft.Network/privateEndpoints/privateDnsZoneGroups/* → pla
         "Both VNets use the same Azure DNS. The difference is which zones are linked to each.",
         "The record didn't disappear — it moved. Which zone can the isolated VNet see?",
         "A zone group maintains the record in its zone. One PEP can have more than one zone group.",
-        "The definition's effect is 'modify — replace'. The design was 'add'."
+        "Read the initiative's effect line again, then re-read the definition line above it."
       ]
     },
     {
@@ -998,7 +1042,7 @@ RemoteAddress: 10.0.2.10   TcpTestSucceeded: <span class="t-ok">True</span>`
         }
       ],
       hints: [
-        "The hub was never broken — prove the fix on the exact path that was.",
+        "Cloud Shell has a session inside vnet-isolated — start there, not at the jumpbox.",
         "Resolution is half the proof. The other half is a TCP connection on 1433."
       ]
     }
@@ -1022,11 +1066,11 @@ GAME.rooms.push({
   topic: "Networking · Azure Firewall · asymmetric routing & hairpin flows",
   difficulty: "Hard",
   par: 480,
-  runHint: "Two questions unlock this: who answers api.contoso.com's address — and where do the VM's replies go? The firewall's deny logs and the spoke route tables are the heart of it.",
+  runHint: "Two callers, one address, and a brand-new route between the spokes and the internet. Start with who owns 51.105.32.7.",
   briefing: [
     "02:10. Yesterday the network team finished the migration from the aging NVA to Azure Firewall Premium in the hub. Tonight, api.contoso.com is unreachable from the internet — and the payments API inside spoke-prod can't reach it either. Two symptoms, one cause.",
     "api.contoso.com has always answered on 51.105.32.7 — a public IP published straight from the API VM, long before anyone inspected anything. The migration runbook had eleven steps. Step 9 was “migrate public IPs”.",
-    "Sanjay from network engineering: “The firewall is healthy. The rules all migrated. I checked twice. The VM even receives the connections!” Find it, fix it, prove it — without bypassing the firewall security spent six months approving."
+    "Sanjay from network engineering: “The firewall is healthy. The rules all migrated. I checked twice.” Find it, fix it, prove it — without bypassing the firewall security spent six months approving."
   ],
   portal: {
     home: `Subscription: Contoso-Production · West Europe
@@ -1054,7 +1098,7 @@ Management       vnet-hub-mgmt
 2026-12-07 18:44   azureFirewalls/write   net-eng   "rule collection migration complete"
 (no operations since)
 
-<span class="t-dim">-- The rules "all migrated," and the firewall's own IPs came with them. One public IP in this landing zone never got a write here — the one living on a VM's NIC.</span>` },
+<span class="t-dim">-- Every write in this log is a write to the firewall itself. Yesterday's writes to other resources live in their own activity logs.</span>` },
               { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
   Contributor   platform-deploy (service principal)
@@ -1073,7 +1117,7 @@ region     westeurope` }
               { name: "IP configurations", body: `ipconfig1    private 10.0.0.4    public: pip-fw-a (20.72.19.10)
 ipconfig2    private 10.0.0.5    public: <span class="t-bad">(none)</span>
 
-<span class="t-warn">-- A spare slot with no address. Every published IP in this landing zone was supposed to get a home here.</span>` },
+<span class="t-warn">-- ipconfig2 has a private address and no public one.</span>` },
               { name: "DNAT rules", body: `Rule collection rc-shop-dnat (Dnat, priority 100):
   shop    TCP    20.72.19.10:443   →   10.2.1.10:443
 
@@ -1090,16 +1134,16 @@ ipconfig2    private 10.0.0.5    public: <span class="t-bad">(none)</span>
               { name: "Alerts", body: `0 fired alerts · 1 rule active (health probe failures)` },
               { name: "Logs", kql: "AzureFirewallRule | where Action == \"Deny\" | summarize Denies = count() by Source, Destination", body: `Deny hits, last hour: <span class="t-bad">4,318</span> — top flows:
 
-10.2.1.20 → 51.84.x.x:443       TCP   2,341   "no rule matched"
+10.2.1.20 → 51.84.x.x:ephemeral TCP   2,341   "no rule matched"
 10.1.4.7  → 51.105.32.7:443     TCP   1,977   "no rule matched"
 
-<span class="t-dim">-- Two callers, two directions, one choke point. The firewall isn't silent — it's the murder weapon. Why doesn't it know 10.2.1.20's traffic?</span>` }
+<span class="t-dim">-- Both rows share one action. Every address in these two rows appears on another blade in this room.</span>` }
             ]
           }
         ]
       },
       {
-        name: "pip-api-legacy",
+        name: "pip-api",
         kind: "Public IP",
         icon: "&#128236;",
         group: "rg-hub",
@@ -1116,7 +1160,7 @@ Idle timeout    4 minutes
               { name: "Activity log", body: `2026-03-02   publicIPAddresses/write   platform-deploy   "created, associated to vm-api-nic"
 (no operations since — including yesterday's migration window)
 
-<span class="t-bad">-- Yesterday the whole estate moved around this address. Nobody touched it. That's the problem, not the reassurance.</span>` },
+<span class="t-bad">-- No operations here during yesterday's migration window. Other resources in rg-hub show writes from 18:41-18:47.</span>` },
               { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
   Contributor   platform-deploy (service principal)
@@ -1205,7 +1249,7 @@ region     westeurope` }
             items: [
               { name: "Routes", body: `0.0.0.0/0    VirtualAppliance    10.0.0.4 (fw-hub)
 
-<span class="t-ok">-- Correct per the runbook: every spoke sends egress to the firewall. This route is right — for everything that enters through it.</span>` }
+<span class="t-ok">-- One route, one next hop. It applies to everything leaving snet-web.</span>` }
             ]
           }
         ]
@@ -1240,7 +1284,7 @@ region     westeurope` }
             items: [
               { name: "Routes", body: `0.0.0.0/0    VirtualAppliance    10.0.0.4 (fw-hub)
 
-<span class="t-dim">-- Identical to spoke-web, and spoke-prod's own traffic obeyed it all night. The route tables aren't wrong — the question is what they do to vm-api's answers.</span>` }
+<span class="t-dim">-- One route, one next hop, written the same minute as spoke-web's.</span>` }
             ]
           }
         ]
@@ -1259,7 +1303,7 @@ State     <span class="t-ok">Running</span> (up 41 days)
 NSG       nsg-api: allow 443 inbound (any source) — no deny rules
 Sockets   <span class="t-bad">2,341 connections in SYN_RECEIVED (half-open)</span>
 
-<span class="t-dim">-- The VM receives every customer's SYN. Handshakes never complete — its SYN-ACKs are the packets dying downstream.</span>` },
+<span class="t-dim">-- Same minute, same subnet: thousands of handshakes arriving, none completing.</span>` },
               { name: "Activity log", body: `(no operations in the last 24 hours)` },
               { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
@@ -1278,9 +1322,9 @@ region     westeurope` }
             items: [
               { name: "Networking", body: `NIC        vm-api-nic (10.2.1.20)
 Subnet     snet-web (spoke-web) — route table: rt-spoke-web
-Public IP  pip-api-legacy (51.105.32.7) — attached to ipconfig1
+Public IP  pip-api (51.105.32.7) — attached to ipconfig1
 
-<span class="t-dim">-- The only workload VM in the estate with a public IP on its own NIC. The migration never asked whether that mattered.</span>` }
+<span class="t-dim">-- The only workload VM in the estate with a public IP on its own NIC.</span>` }
             ]
           },
           {
@@ -1292,6 +1336,49 @@ Inbound SYN rate: 2,3xx/min — <span class="t-ok">arriving</span>
 Completed handshakes: <span class="t-bad">0 (since yesterday evening)</span>
 
 <span class="t-dim">-- The app is healthy. The VM is healthy. Everything after the NIC is not.</span>` }
+            ]
+          }
+        ]
+      },
+      {
+        name: "nsg-api",
+        kind: "Network security group",
+        icon: "&#128737;&#65039;",
+        group: "rg-web",
+        menu: [
+          {
+            section: "General",
+            items: [
+              { name: "Overview", body: `Network security group   nsg-api
+Associated to   vm-api-nic (vm-api)
+Inbound rules   1 custom · Outbound rules   0 custom
+
+<span class="t-dim">-- Last rule change: 2026-06-02. No writes during yesterday's migration window.</span>` },
+              { name: "Activity log", body: `(no operations in the last 24 hours)` },
+              { name: "Access control (IAM)", body: `Role assignments (3):
+  Owner          contoso-admins (group)
+  Contributor   platform-deploy (service principal)
+  Reader        monitoring-agent
+
+-- Nothing unusual here.` },
+              { name: "Tags", body: `env        prod
+workload   payments-api
+owner      app-team
+region     westeurope` }
+            ]
+          },
+          {
+            section: "Settings",
+            items: [
+              { name: "Inbound security rules", body: `Priority   Name       Port   Protocol   Source   Destination   Action
+300        allow-443  443    TCP        Any      Any           Allow
+
+<span class="t-dim">-- One custom rule, no deny rules.</span>` },
+              { name: "Outbound security rules", body: `Priority   Name                  Port   Protocol   Source   Destination   Action
+65000      AllowVnetOutBound     Any    Any        Any      VirtualNetwork  Allow
+65001      AllowInternetOutBound Any    Any        Any      Internet        Allow
+
+<span class="t-dim">-- Default rules only, nothing customized.</span>` }
             ]
           }
         ]
@@ -1328,7 +1415,7 @@ region     westeurope` }
 Flows from 10.1.4.7 (spoke-prod) → 51.105.32.7:
   1,977 attempts — all delivered to next hop 10.0.0.4 (fw-hub), none continued
 
-<span class="t-dim">-- The SYNs arrive. Everything else dies at exactly one address. What does the firewall know about any of this?</span>` }
+<span class="t-dim">-- Each row ends at the address in its next-hop column.</span>` }
             ]
           }
         ]
@@ -1349,7 +1436,7 @@ Flows from 10.1.4.7 (spoke-prod) → 51.105.32.7:
 14:22:01  SYN       51.84.7.203.51442 → 51.105.32.7.443     <span class="t-ok">in</span>
 14:22:01  SYN-ACK   51.105.32.7.443 → 51.84.7.203.51442     <span class="t-bad">out — via 10.0.0.4 (fw-hub), never seen again</span>
 
-<span class="t-dim">-- In through its own public IP, out through the firewall. The handshake's two halves take different roads — only one of them works.</span>` }
+<span class="t-dim">-- Two packets captured, one in and one out. Only the outbound line names a next hop.</span>` }
             ]
           }
         ]
@@ -1365,14 +1452,14 @@ Flows from 10.1.4.7 (spoke-prod) → 51.105.32.7:
       prompt: "api.contoso.com is unreachable from the internet and from inside spoke-prod. The API VM is healthy and even receives the SYNs. What is the cause?",
       options: [
         {
-          text: "Inbound still hits the VM's own public IP directly; its replies ride the new 0/0 route to fw-hub — a flow the firewall never saw and drops.",
+          text: "Inbound still hits the VM's own public IP directly; its replies ride the new 0/0 route to fw-hub, which drops them.",
           ok: true,
           why: "Right. The migration moved the route tables but not the VM's public IP: SYNs enter beside the firewall, SYN-ACKs leave through it. fw-hub has no session and no rule for half a conversation it was never part of — so it drops it, by the thousand. Spoke-prod's traffic dies on the way in: no DNAT, no matching rule."
         },
         {
           text: "The api public IP was orphaned during the cutover: its DNS name now answers to an address nobody owns anymore.",
           ok: false,
-          why: "Tempting — but open the pip-api-legacy blade: it's associated to vm-api's NIC, and the VM shows 2,341 half-open sockets. The address answers; the handshakes die."
+          why: "Tempting — but open the pip-api blade: it's associated to vm-api's NIC, and the VM shows 2,341 half-open sockets. The address answers; the handshakes die."
         },
         {
           text: "The API VM's NSG quietly blocks all traffic that arrives from the firewall's private IP address range in the hub.",
@@ -1395,23 +1482,23 @@ Flows from 10.1.4.7 (spoke-prod) → 51.105.32.7:
       kind: "steps",
       label: "Lock 2 · Change",
       title: "Fix it",
-      intro: "Republish api.contoso.com through Azure Firewall. api.contoso.com resolves to 51.105.32.7 (pip-api-legacy — today attached to the API VM's NIC); the API VM is 10.2.1.20 in spoke-web, whose 0/0 route already points at fw-hub. DNS TTLs are 5 minutes — keep the same IP if you can.",
+      intro: "Republish api.contoso.com through Azure Firewall. api.contoso.com resolves to 51.105.32.7 (pip-api — today attached to the API VM's NIC); the API VM is 10.2.1.20 in spoke-web, whose 0/0 route already points at fw-hub. DNS TTLs are 5 minutes.",
       stages: [
         {
           prompt: "First move?",
           options: [
             {
-              text: "Move pip-api-legacy off the VM's NIC onto fw-hub as a new IP configuration.",
+              text: "Move pip-api off the VM's NIC onto fw-hub as a new IP configuration.",
               ok: true,
               why: "The half of step 9 nobody knew it had. The address keeps its identity and changes hands: fw-hub now answers 51.105.32.7, DNS and clients learn nothing new — and the VM no longer publishes itself beside the firewall it sits behind.",
               output: `<span class="t-prompt">$</span> az network nic ip-config update -g rg-web --nic-name vm-api-nic \\
-    -n ipconfig1 --set publicIPAddress=null      (dissociate pip-api-legacy)
+    -n ipconfig1 --set publicIPAddress=null      (dissociate pip-api)
 <span class="t-prompt">$</span> az network firewall ip-config create -g rg-hub --azure-firewall fw-hub \\
-    -n ipconfig2 --public-ip-address pip-api-legacy
+    -n ipconfig2 --public-ip-address pip-api
 {
   "name": "ipconfig2",
   "privateIpAddress": "10.0.0.5",
-  "publicIpAddress": "pip-api-legacy  (51.105.32.7)"
+  "publicIpAddress": "pip-api  (51.105.32.7)"
 }`
             },
             {
@@ -1494,7 +1581,7 @@ Flows from 10.1.4.7 (spoke-prod) → 51.105.32.7:
           prompt: "The migration is done for real this time. What closes it out?",
           options: [
             {
-              text: "Verify both callers, confirm the deny logs went quiet, and turn step 9 into a real inventory — every public IP, wherever it lives.",
+              text: "Verify both callers, confirm the deny logs are quiet, and finish step 9: an inventory of every public IP in the landing zone.",
               ok: true,
               why: "Prove both paths, then close the gap that hid the cause: 'migrate public IPs' meant nothing without a list of what to migrate. Every public IP — the firewall's and the VMs' — gets a line and a sign-off.",
               output: `<span class="t-prompt">$</span> curl -m 5 https://api.contoso.com/health   (internet)
@@ -1502,7 +1589,7 @@ Flows from 10.1.4.7 (spoke-prod) → 51.105.32.7:
 <span class="t-prompt">prod-vm01&gt;</span> curl -m 5 https://api.contoso.com/health
 <span class="t-ok">HTTP/2 200</span>
 <span class="t-prompt">$</span> (fw-hub logs, last 10 min)   DNAT 51.105.32.7:443 → 10.2.1.20:443   hits: 617
-                              Deny  10.2.1.20 → internet:443            hits: <span class="t-ok">0</span>
+                              Deny  10.2.1.20 → internet:ephemeral      hits: <span class="t-ok">0</span>
 Runbook updated: step 9 now lists every public IP in the landing zone —
 NIC-attached ones included — with its firewall IP configuration and DNAT rule,
 plus a post-cutover check of the deny logs from every spoke.`
@@ -1527,8 +1614,8 @@ plus a post-cutover check of the deny logs from every spoke.`
       ],
       hints: [
         "DNS gives you the address; check who owns it — the blade will surprise you — and then ask who owns the VM's replies.",
-        "The firewall owning the IP isn't forwarding to the API. Something has to translate the destination.",
-        "Internet callers work, and the spoke's traffic also enters the firewall — which rule does it match now?",
+        "Owning an address is not the same as forwarding to a service. The storefront's path through this firewall already shows what a published service needs.",
+        "Re-read the rule created two steps ago: which fields does it actually restrict?",
         "Prove both callers, watch the deny logs go quiet — then ask why a runbook step can be 'done' with an address left behind."
       ]
     },
@@ -1551,7 +1638,7 @@ plus a post-cutover check of the deny logs from every spoke.`
 
 <span class="t-prompt">$</span> (fw-hub logs, last 10 min)
      DNAT  51.105.32.7:443 → 10.2.1.20:443    hits: 617
-     Deny  10.2.1.20 → internet :443          hits: <span class="t-ok">0</span>
+     Deny  10.2.1.20 → internet :ephemeral    hits: <span class="t-ok">0</span>
      Deny  10.1.4.7  → 51.105.32.7 :443       hits: <span class="t-ok">0</span>`
             },
             {
@@ -1598,14 +1685,14 @@ plus a post-cutover check of the deny logs from every spoke.`
         }
       ],
       hints: [
-        "The firewall was healthy all night. Test both callers — and check the logs to prove the traffic rides through it.",
+        "A green health tile ran all night while the incident grew. Pick a test that would have caught it.",
         "Half the callers working is half an escape."
       ]
     }
   ],
   debrief: {
-    happened: "The NVA-to-Azure-Firewall migration moved the rules and the spoke route tables, but never inventoried public IPs attached to VMs: vm-api kept publishing itself on pip-api-legacy while its subnet's new default route sent all egress — including its replies — to fw-hub. Inbound SYNs still arrived directly at the VM via its public IP, but every SYN-ACK was routed to a firewall that had no session and no rule for them: asymmetric by construction, dropped by the thousand. Spoke-prod's traffic to the same address died on the way in — no DNAT, no matching rule.",
-    fix: "Publish through the firewall, not beside it: move pip-api-legacy onto fw-hub as an IP configuration and add its DNAT rule. The existing 0/0 route then makes every leg — internet inbound, spoke hairpin, VM replies — traverse the firewall symmetrically. Keeping the same public IP means DNS and clients need no changes.",
+    happened: "The NVA-to-Azure-Firewall migration moved the rules and the spoke route tables, but never inventoried public IPs attached to VMs: vm-api kept publishing itself on pip-api while its subnet's new default route sent all egress — including its replies — to fw-hub. Inbound SYNs still arrived directly at the VM via its public IP, but every SYN-ACK was routed to a firewall that had no session and no rule for them: asymmetric by construction, dropped by the thousand. Spoke-prod's traffic to the same address died on the way in — no DNAT, no matching rule.",
+    fix: "Publish through the firewall, not beside it: move pip-api onto fw-hub as an IP configuration and add its DNAT rule. The existing 0/0 route then makes every leg — internet inbound, spoke hairpin, VM replies — traverse the firewall symmetrically. Keeping the same public IP means DNS and clients need no changes.",
     prevent: "A firewall migration inventories addresses, not just rules: every public IP in the landing zone — the firewall's and the VMs' — needs a decision: move it to the firewall, or document why it stays. Watch the deny logs right after cutover, not eight hours later, and test from every traffic source. An address that still receives traffic but can no longer answer is invisible until a customer tries to use it.",
     links: [
       { label: "Tutorial: DNAT with Azure Firewall", url: "https://learn.microsoft.com/azure/firewall/tutorial-firewall-dnat" },

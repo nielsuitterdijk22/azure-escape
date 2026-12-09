@@ -28,6 +28,57 @@
     return save[id];
   }
 
+  function playerName() { return (save.playerName || "").trim(); }
+
+  function scoresFor(id) {
+    if (!save.scores) save.scores = {};
+    if (!Array.isArray(save.scores[id])) save.scores[id] = [];
+    return save.scores[id];
+  }
+  function addScore(id, entry) {
+    var list = scoresFor(id);
+    list.push(entry);
+    list.sort(function (a, b) { return a.time - b.time; });
+    save.scores[id] = list.slice(0, 10);
+    persist(save);
+  }
+  function boardRowsHtml(list) {
+    if (!list.length) return '<li class="board-empty">No times yet — be the first name on the board.</li>';
+    return list.map(function (e, i) {
+      return (
+        '<li class="' + (i === 0 ? "board-top" : "") + '">' +
+        '<span class="board-rank">' + (i + 1) + "</span>" +
+        '<span class="board-name">' + esc(e.name || "anon") + "</span>" +
+        '<span class="board-time">' + fmtTime(e.time) + "</span>" +
+        '<span class="board-stars">' + starsHtml(e.stars) + "</span>" +
+        '<span class="board-meta">' + e.damage + " dmg &middot; " + e.hints + " hints</span>" +
+        "</li>"
+      );
+    }).join("");
+  }
+  function renderBoard(container) {
+    if (!container) return;
+    container.innerHTML = boardRowsHtml(scoresFor(R.room.id));
+  }
+  function openBoard() {
+    var el = document.createElement("div");
+    el.className = "debrief";
+    el.innerHTML =
+      '<div class="debrief-card board-card">' +
+      "<h2>Scoreboard</h2>" +
+      '<p class="db-sub">Top 10 per room — fastest clock wins, hints included. Stored in this browser only.</p>' +
+      GAME.rooms.map(function (r) {
+        return (
+          '<div class="board-room"><h4>Room ' + r.num + " &middot; " + esc(r.name) + "</h4>" +
+          '<ol class="board-list">' + boardRowsHtml(scoresFor(r.id)) + "</ol></div>"
+        );
+      }).join("") +
+      '<div class="db-actions"><button class="btn" id="board-close">Close</button></div>' +
+      "</div>";
+    document.body.appendChild(el);
+    el.querySelector("#board-close").addEventListener("click", function () { el.remove(); });
+  }
+
   function roomUnlocked(room) {
     if (room.num === 1) return true;
     // Escape room 1 and every room opens (like the reference game's towers).
@@ -95,6 +146,7 @@
       '<div class="stat"><b>' + totalStars() + "/" + GAME.rooms.length * 3 + "</b><span>stars</span></div>" +
       '<div class="stat"><b>&pound;0</b><span>free · no sign-in · no tracking</span></div>' +
       "</div>" +
+      '<div class="hero-board"><button class="btn ghost small" id="open-board">&#127942; Scoreboard</button></div>' +
       (allDone
         ? '<div class="finish-banner"><h2>You survived the night shift.</h2>' +
           "<p>All six rooms escaped with " + totalStars() + " of " + GAME.rooms.length * 3 + " stars. The morning standup will be merciful.</p>" +
@@ -118,6 +170,8 @@
         enterRoom(room);
       });
     });
+    var boardBtn = app.querySelector("#open-board");
+    if (boardBtn) boardBtn.addEventListener("click", openBoard);
     var reset = app.querySelector("#reset-progress");
     if (reset) reset.addEventListener("click", function () {
       if (confirm("Reset all progress (stars, rooms)?")) {
@@ -659,11 +713,38 @@
       "<h4>Read the docs</h4><ul class=\"db-links\">" +
       db.links.map(function (l) { return '<li><a href="' + l.url + '" target="_blank" rel="noopener">' + esc(l.label) + "</a></li>"; }).join("") +
       "</ul>" +
+      '<div class="db-scoreboard">' +
+      "<h4>Room scoreboard</h4>" +
+      '<div class="name-row">' +
+      '<input id="db-name" maxlength="18" placeholder="Your name for the scoreboard" value="' + esc(playerName()) + '">' +
+      '<button class="btn small" id="db-save-score">Save score</button>' +
+      "</div>" +
+      '<ol class="board-list" id="db-board"></ol>' +
+      "</div>" +
       '<div class="db-actions">' +
       '<button class="btn" id="db-home">Back to the floor</button>' +
       (nextRoom ? '<button class="btn" id="db-next">Next room &#8594; ' + esc(nextRoom.name) + "</button>" : "") +
       "</div></div>";
     document.body.appendChild(el);
+
+    var boardEl = el.querySelector("#db-board");
+    renderBoard(boardEl);
+    var nameEl = el.querySelector("#db-name");
+    var saveBtn = el.querySelector("#db-save-score");
+    saveBtn.addEventListener("click", function () {
+      var name = (nameEl.value || "").trim().slice(0, 18) || "anon";
+      save.playerName = name;
+      addScore(R.room.id, { name: name, time: elapsed, stars: stars, damage: R.damage, hints: R.hintCount, ts: Date.now() });
+      persist(save);
+      nameEl.disabled = true;
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Saved";
+      renderBoard(boardEl);
+      toast("Saved to the scoreboard.");
+    });
+    nameEl.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") saveBtn.click();
+    });
 
     el.querySelector("#db-home").addEventListener("click", function () {
       el.remove();

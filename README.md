@@ -8,10 +8,10 @@ each with three locks — **Investigate** (find the cause), **Change** (fix it),
 
 | # | Room | The real failure mode |
 |---|------|------------------------|
-| 1 | The Midnight Certificate | AFD → AppGW (re-encrypt): the AppGW's **origin cert** expired while AFD's front cert stayed valid — customers just get a plain 500 with a green padlock |
-| 2 | Who Moved My DNS? | Azure Policy remediation deleted a Private Endpoint's DNS zone group — PEP name resolves publicly |
-| 3 | The Hairpin | Azure Firewall migration missed a public IP + DNAT rule; one spoke still routed to the dead NVA — asymmetric hairpin |
-| 4 | New IP, Same Secret | App Service SKU change changed the outbound IPs; SQL/Key Vault firewalls still trusted the old ones |
+| 1 | The Silent 500 | AFD → AppGW (re-encrypt): the AppGW's **origin cert** expired while AFD's front cert stayed valid — customers just get a plain 500 with a green padlock |
+| 2 | Who Moved My DNS? | A Policy `modify` effect **replaced** a Private Endpoint's DNS zone group instead of appending — the record moved to the central zone, so the isolated VNet gets the public answer |
+| 3 | The Hairpin | AZFW migration moved the spoke UDRs but not the VM's own public IP — inbound arrives at the VM directly, its replies die at the firewall (asymmetric by construction) |
+| 4 | Seven Minutes After | App Service SKU change changed the outbound IPs; SQL/Key Vault firewalls still trusted the old ones |
 | 5 | Quota Quandary | AKS cluster autoscaler blocked — StandardDSv3Family vCPU quota exhausted in-region |
 | 6 | No Room at the Registry | New AKS nodes fail to provision — firewall allow-list blocks MCR data endpoints (`*.mcr.microsoft.com`, `*.cdn.mscr.io`) |
 
@@ -38,6 +38,9 @@ python3 -m http.server 8123
   in the portal header — and each asks you to **confirm** before it adds **1:00** to your clock.
 - Stars: 1 for escaping, 2 for zero damage, 3 for beating par. Hints don't cost stars, they cost
   time — and time is the score: your best time per room is kept on the home screen.
+- **Scoreboard**: set your name when you escape a room and your time goes on the per-room top 10 —
+  name, time, stars, damage, hints. Open the 🏆 Scoreboard from the home screen. Kept in
+  `localStorage` on your device only, like all progress.
 - Escape Room 1 and all rooms unlock. Progress is kept in `localStorage` on your device only.
 - Each room ends with a **debrief**: what happened, the real fix, how to prevent it, and
   links to the Microsoft Learn documentation.

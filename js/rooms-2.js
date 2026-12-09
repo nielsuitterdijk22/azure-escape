@@ -6,11 +6,11 @@
 GAME.rooms.push({
   id: "skuip",
   num: 4,
-  name: "New IP, Same Secret",
+  name: "Seven Minutes After",
   topic: "App Service · SQL firewall · outbound identities",
   difficulty: "Medium",
   par: 360,
-  runHint: "The SqlException in the log stream names the exact reason it refused. Compare it with the app's outbound addresses today — and with what the SQL firewall still trusts.",
+  runHint: "Follow the exception in the app's log stream — it names exactly who was refused.",
   briefing: [
     "03:20. FinOps shipped a “rightsize everything” initiative yesterday at 14:02. Among the changes: the payments app's App Service plan was resized from Premium V3 to Standard. The app restarted fine. At 14:09, payments started failing every database call.",
     "The payments app talks to SQL on sql-payments. The error is consistent: login failures. The database itself changed — nothing. No updates, no failover, no password rotation.",
@@ -21,7 +21,7 @@ GAME.rooms.push({
 All resources: 30 · <span class="t-bad">1 active alert: payments — database login failures (since 14:09 yesterday)</span>
 
 <span class="t-dim">-- Pick a resource on the left. Clues and dead ends both live in here.</span>`,
-    alert: { title: "Payments — database login failures (SqlException 40615)", detail: "Client IPs are being refused by the sql-payments firewall. Started after the SKU change.", time: "fired 14:09 yesterday · App log stream" },
+    alert: { title: "Payments — database login failures (SqlException 40615)", detail: "SqlException 40615 from sql-payments in the app's log stream. Began 14:09.", time: "fired 14:09 yesterday · App log stream" },
     resources: [
       {
         name: "plan-payments",
@@ -37,9 +37,8 @@ SKU                Standard S1 (2 instances)
 Operating system   Linux
 Change history     <span class="t-warn">2026-12-08 14:02:  Sku tier changed P1v3 → S1 (by finops-pipeline)</span>
 
-<span class="t-dim">-- A Premium plan can live on different scale infrastructure than a Standard plan.</span>` },
-              { name: "Activity log", body: `2026-12-08 14:02:41   Microsoft.Web/serverfarms/write   finops-pipeline   Sku tier changed P1v3 → S1
-2026-12-08 14:02:39   Microsoft.Web/serverfarms/write   finops-pipeline   capacity update` },
+<span class="t-dim">-- The tier change was the only write to this plan yesterday.</span>` },
+              { name: "Activity log", body: `2026-12-08 14:02:41   Microsoft.Web/serverfarms/write   finops-pipeline   Sku tier changed P1v3 → S1` },
               { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
   Contributor   finops-pipeline (service principal)
@@ -110,7 +109,7 @@ Outbound traffic:              shared outbound addresses (see Overview)
 <span class="t-bad">Cannot open server 'sql-payments' requested by the login.
 Client with IP address '20.61.221.4' is not allowed to access the server.</span>
 
-<span class="t-dim">-- SQL names the reason: the client's IP isn't on the firewall's list. Nothing is down — the app shows up wearing a different badge.</span>` },
+<span class="t-dim">-- Same exception, same client IP, every call since 14:09.</span>` },
               { name: "Alerts", body: `1 fired alert (active): HTTP 5xx > 20/s    fired 14:09, still firing` }
             ]
           },
@@ -146,7 +145,7 @@ region     westeurope` }
             items: [
               { name: "Firewall rules", body: `AllowPaymentsPlan    13.107.8.44 → 13.107.8.44
 
-<span class="t-bad">-- 13.107.8.44 was one of the app's OLD Premium V3 outbound addresses. The new 20.61.x.x addresses are not on the list.</span>` }
+<span class="t-dim">-- One rule, one address. Unchanged since the plan was provisioned in June.</span>` }
             ]
           },
           {
@@ -155,7 +154,7 @@ region     westeurope` }
               { name: "Alerts", body: `1 fired alert (active): failed connections > 100/min    fired 14:09` },
               { name: "Metrics", body: `Connections failed: 4,102/h · DTU: 3%
 
-<span class="t-dim">-- The server is fine; the door is closed to the new addresses.</span>` }
+<span class="t-dim">-- DTU 3%: the server is nearly idle while 4,102 connections/h fail.</span>` }
             ]
           },
         ]
@@ -189,7 +188,7 @@ region     westeurope` }
               { name: "Networking", body: `IP allow-list:
   13.107.8.44
 
-<span class="t-dim">-- The vault trusts the same old address. Some secrets fail next.</span>` },
+<span class="t-dim">-- IP-based network rule. Last modified: August.</span>` },
               { name: "Secrets", body: `9 secrets (names only — values are never displayed here)` }
             ]
           },
@@ -228,6 +227,42 @@ region     westeurope` }
             ]
           },
         ]
+      },
+      {
+        name: "st-invoices",
+        kind: "Storage account",
+        icon: "&#128193;",
+        group: "rg-payments",
+        menu: [
+          {
+            section: "General",
+            items: [
+              { name: "Overview", body: `Storage account    st-invoices
+Kind               StorageV2 (blob)
+Replication        LRS
+Blob public access disabled
+
+<span class="t-dim">-- Archived invoice PDFs. Last blob write: 2026-11-19.</span>` },
+              { name: "Activity log", body: `(no operations in the last 24 hours)` },
+              { name: "Access control (IAM)", body: `Role assignments (3):
+  Owner          contoso-admins (group)
+  Contributor   platform-deploy (service principal)
+  Reader        monitoring-agent
+
+-- Nothing unusual here.` },
+              { name: "Tags", body: `env        prod
+workload   invoices
+owner      finance-ops
+region     westeurope` }
+            ]
+          },
+          {
+            section: "Settings",
+            items: [
+              { name: "Configuration", body: `HTTPS required · minimum TLS 1.2 · soft delete enabled · no network rules configured` }
+            ]
+          },
+        ]
       }
     ]
   },
@@ -240,7 +275,7 @@ region     westeurope` }
       prompt: "App up, database up, logins refused — starting seven minutes after the SKU change. What changed at 14:02?",
       options: [
         {
-          text: "The SKU change gave the app new outbound IPs; SQL still trusts the old ones.",
+          text: "The app's outbound IPs changed with the SKU; SQL still trusts the old ones.",
           ok: true,
           why: "Right. Changing the plan's SKU can move the workload to a different scale unit — and with it, the app's outbound IP addresses. SQL still trusts the Premium V3-era address (13.107.8.44), so the new 20.61.x.x addresses are refused before authentication even starts."
         },
@@ -270,7 +305,7 @@ region     westeurope` }
       kind: "steps",
       label: "Lock 2 · Change",
       title: "Fix it",
-      intro: "Restore payments traffic tonight. The app's current outbound addresses are 20.61.221.4, 20.61.221.11, 20.61.221.18 (possible set adds 20.61.224.9).",
+      intro: "Restore payments traffic tonight. The app's current outbound addresses are 20.61.221.4, 20.61.221.11, 20.61.221.18.",
       stages: [
         {
           prompt: "First move?",
@@ -288,9 +323,9 @@ region     westeurope` }
 20.61.221.4   20.61.221.11   20.61.221.18   20.61.224.9`
             },
             {
-              text: "Scale the plan straight back to P1v3 to restore the old IP.",
+              text: "Scale the plan back to P1v3, close the incident, and let FinOps resubmit the resize next week.",
               ok: false,
-              why: "It might restore service — by silently rolling back the change FinOps shipped, without fixing the assumption underneath. The IP pinning is the bug. Damage."
+              why: "It restores service tonight — but the IP pinning underneath is untouched. When the same resize lands next week, the app breaks the same way at a new address. You'd be scheduling tonight's incident for later. Damage."
             }
           ]
         },
@@ -303,7 +338,7 @@ region     westeurope` }
               why: "That opens the server to the outbound addresses of every other Azure service in the region — every tenant's everything. On a payments database, that's a headline, not a fix. Damage."
             },
             {
-              text: "Replace the old IP rule with rules covering the app's current and possible outbound addresses.",
+              text: "Replace the old IP rule with rules covering the app's current and possible addresses.",
               ok: true,
               why: "Minimal, explicit, and scoped to the app. Tonight this is the right quick fix — the durable fix is the last stage of this lock, before the next SKU change does this again.",
               output: `<span class="t-prompt">$</span> az sql server firewall-rule create -g rg-payments -n sql-payments \\
@@ -367,10 +402,10 @@ App egress for SQL/KeyVault now rides the subnet identity — not volatile share
         }
       ],
       hints: [
-        "Firewalls need the whole set the app may egress from — possibleOutboundIpAddresses, not just today's three.",
-        "Minimal and explicit, scoped to the app. “Allow Azure services” sounds safe — read what it actually allows.",
+        "Apps that scale can appear from more than today's addresses — what does the app's Overview list besides the three?",
+        "Before choosing, read what the “Allow Azure services” setting actually allows into the server — and from how many tenants.",
         "The SKU change moved the app; its identity changed everywhere it presents an IP. SQL wasn't the only one trusting the old badge.",
-        "The next SKU change shouldn't break trust. VNet integration makes access subnet-based instead of IP-based."
+        "What would make this app's IP address irrelevant to every allow-list at once?"
       ]
     },
     {
@@ -389,7 +424,7 @@ App egress for SQL/KeyVault now rides the subnet identity — not volatile share
               why: "It was Running while every call failed. Running is a process state, not a data path."
             },
             {
-              text: "Check the SQL server's metrics for failed connections dropping.",
+              text: "Check last hour's failed-connection count in the SQL metrics blade.",
               ok: false,
               why: "Metrics lag and aggregate. You'd close on a downward trend instead of a verified fact."
             },
@@ -416,7 +451,7 @@ App egress for SQL/KeyVault now rides the subnet identity — not volatile share
               why: "Absence of errors after zero traffic proves nothing. Send a real transaction."
             },
             {
-              text: "The health endpoint shows a live DB round-trip, and a test payment authorizes.",
+              text: "A live DB round-trip on the health endpoint, and a test payment authorizes.",
               ok: true,
               why: "Query out, answer back, money moves. Lock open.",
               output: `<span class="t-prompt">$</span> curl -s https://app-payments.azurewebsites.net/api/healthz
@@ -454,10 +489,10 @@ GAME.rooms.push({
   topic: "AKS · cluster autoscaler · subscription quota",
   difficulty: "Medium",
   par: 420,
-  runHint: "Follow the refusal: the cluster's events name the operation that failed, and the limit it quotes. Platform limits live at the subscription — read what the subscription runs in-region, and find who's holding the family hostage.",
+  runHint: "Follow the refusal: the cluster's events name the operation that failed and the limit it quotes. Platform limits live at the subscription — read what it runs in-region.",
   briefing: [
     "04:05. The Monday-morning European surge arrived early. The autoscaler sees the demand, tries to add nodes, and fails. Pods sit Pending. The payments queue is 40,000 deep and growing.",
-    "Your AKS user node pool runs Standard_D4s_v3 VMs in West Europe. The autoscaler has headroom configured (max 10 nodes), the API server is fine, and the six existing nodes are healthy — there just aren't enough of them, and new ones won't come.",
+    "Your AKS user node pool runs Standard_D4s_v3 VMs in West Europe. The API server is fine, and the six existing nodes are healthy — there just aren't enough of them, and new ones won't come.",
     "Emma from SRE: “Everything I ask for gets refused. It's like the subscription has a bouncer.” Find what's refusing the nodes, fix it, and prove capacity returns."
   ],
   portal: {
@@ -480,9 +515,7 @@ All resources: 64 · <span class="t-bad">1 active alert: payments queue backlog 
 Location      West Europe
 User pool     user — Standard_D4s_v3 · count 6 · autoscale 3–10
 System pool   system — 3 nodes
-Status        <span class="t-ok">Running</span>
-
-<span class="t-dim">-- maxCount 10, failing to reach 7. The autoscaler is doing the asking, not the refusing.</span>` },
+Status        <span class="t-ok">Running</span>` },
               { name: "Activity log", body: `2026-11-30 21:04   managedClusters/write   platform-deploy   "node image update"
 (no operations since — the cluster config didn't change tonight)` },
               { name: "Access control (IAM)", body: `Role assignments (3):
@@ -517,7 +550,7 @@ payments-processor-6f9c7d-klmno   0/1   <span class="t-bad">Pending</span>   8m
 Operation could not be completed as it results in exceeding approved
 StandardDSv3Family Cores quota. Additional vCPUs needed: 4.</span>
 
-<span class="t-dim">-- The autoscaler isn't refusing. It's BEING refused — by the platform.</span>`, kql: "KubeEvents | where TimeGenerated > ago(1h) | where Origin == \"cluster-autoscaler\" | project TimeGenerated, Message" },
+<span class="t-dim">-- Same failure every 90 seconds since 03:58.</span>`, kql: "KubeEvents | where TimeGenerated > ago(1h) | where Origin == \"cluster-autoscaler\" | project TimeGenerated, Message" },
               { name: "Alerts", body: `1 fired alert: pod backlog > threshold    fired 03:58` },
               { name: "Metrics", body: `node CPU: 92% average (user pool)` }
             ]
@@ -543,7 +576,7 @@ Spend (MTD)     €48,211
 2026-12-08 02:14   tags/write          finops-pipeline   "sync cost-center tags"
 (no compute or networking operations — tonight's refusals don't show here)
 
-<span class="t-dim">-- Quiet tonight. Quota isn't an operation you can audit — it's a ceiling you can only read.</span>` },
+<span class="t-dim">-- Quiet tonight. Quota is a ceiling you can only read.</span>` },
               { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
   Contributor   platform-deploy (service principal)
@@ -567,7 +600,7 @@ Standard FSv2 Family vCPUs in West Europe          16      128
 Managed Disks: Total in West Europe                84      400
 Public IP Addresses - Basic in West Europe           4       60
 
-<span class="t-dim">-- Everything this subscription runs in-region, families side by side. Cross-reference it with whatever error the cluster quoted tonight.</span>` },
+<span class="t-dim">-- Current usage against limit, per family, this region.</span>` },
               { name: "Increase request", body: `Quota increase requests: (none open)
 Support plan: Standard — requests for standard sizes usually complete in minutes to hours.` }
             ]
@@ -575,11 +608,46 @@ Support plan: Standard — requests for standard sizes usually complete in minut
           {
             section: "Monitoring",
             items: [
-              { name: "Alerts", body: `0 fired alerts · 1 rule active (spend anomaly)
-
-<span class="t-dim">-- Spend is watched. Quota is not: no rule has ever been configured for usage against limit.</span>` }
+              { name: "Alerts", body: `0 fired alerts · 1 rule active (spend anomaly)` }
             ]
           }
+        ]
+      },
+      {
+        name: "Contoso-Dev",
+        kind: "Subscription",
+        icon: "&#128202;",
+        menu: [
+          {
+            section: "General",
+            items: [
+              { name: "Overview", body: `Subscription    Contoso-Dev (dev/test offer)
+State           Enabled
+Location        West Europe
+Resources       21
+Spend (MTD)     €1,842` },
+              { name: "Activity log", body: `2026-12-07 18:40   managedClusters/write   dev-deploy   "aks-dev pool resize"
+(no operations tonight)` },
+              { name: "Access control (IAM)", body: `Role assignments (3):
+  Owner          contoso-admins (group)
+  Contributor   dev-deploy (service principal)
+  Reader        monitoring-agent` },
+              { name: "Tags", body: `cost-center   cc-118
+env           dev
+region        westeurope` }
+            ]
+          },
+          {
+            section: "Settings",
+            items: [
+              { name: "Usage + quotas", body: `Name                                          Current   Limit
+Total Regional vCPUs in West Europe               14      100
+Standard DSv3 Family vCPUs in West Europe          8       32
+Standard DSv5 Family vCPUs in West Europe          6       24
+
+<span class="t-dim">-- Usage against limit, per family, for this subscription.</span>` }
+            ]
+          },
         ]
       },
       {
@@ -597,7 +665,7 @@ State         <span class="t-warn">Running</span>
 Tags          env: dev-test
 Last console login   71 days ago
 
-<span class="t-dim">-- Idle since last quarter's load test — and still holding quota. (Deallocated VMs release it.)</span>` },
+<span class="t-dim">-- Last quarter's load-test fleet. Last console login 71 days ago.</span>` },
               { name: "Activity log", body: `2026-09-28 11:04   virtualMachines/start   loadtest-runner   "quarterly load test"
 (no operations for 71 days — but the VM is still running)` },
               { name: "Access control (IAM)", body: `Role assignments (3):
@@ -674,13 +742,13 @@ region     westeurope` }
           why: "A capacity constraint is possible in general — but the refusal message names quota explicitly, and the usage table shows exactly where the family is full."
         },
         {
-          text: "The pool's SKU family quota is exhausted — the platform refuses to create the VMs.",
+          text: "The pool's SKU family quota is exhausted — the platform refuses the VMs.",
           ok: true,
           why: "Right. The family quota is full. The autoscaler isn't broken; the VMs it requests can't be created. Kubernetes can schedule nothing the platform won't build — and part of the quota is held by three idle load-test VMs."
         }
       ],
       hints: [
-        "The autoscaler's event names the exact operation and error. Which platform limit does it quote?",
+        "One blade quotes a limit. Another blade in this portal shows what's already using it.",
         "Quota is per subscription, per region, per SKU family — and it counts everything you run, not just AKS. Compare the usage table with what else lives in West Europe."
       ]
     },
@@ -689,7 +757,7 @@ region     westeurope` }
       kind: "steps",
       label: "Lock 2 · Change",
       title: "Fix it",
-      intro: "Free capacity tonight, and make Monday survivable. Dev's load-test VMs (3 × Standard_D4s_v3, idle 71 days) are yours to reclaim — the runbook pre-approves it.",
+      intro: "Free capacity tonight, and make Monday survivable. You hold Contributor on the subscription; the runbook pre-approves reclaiming idle dev-test capacity.",
       stages: [
         {
           prompt: "First move?",
@@ -700,14 +768,14 @@ region     westeurope` }
               why: "The autoscaler isn't short of ambition — each attempt dies against the same quota wall. A higher max changes nothing. Damage: a churned cluster for no gain."
             },
             {
-              text: "Check which SKU families have headroom and what's consuming the exhausted one.",
+              text: "Check which families have headroom — and who's consuming the full one.",
               ok: true,
               why: "Diagnose before touching. The family is full, you know who holds 12 of the 64, and the Dsv5 family has spare room as a fallback.",
               output: `<span class="t-prompt">$</span> az vm list-usage -l westeurope | grep -E "DSv3|DSv5"
 StandardDSv3Family  <span class="t-bad">64/64</span>   ← pool's family, full
 StandardDsv5Family  <span class="t-ok">12/40</span>   ← headroom exists
 
-Top consumers of DSv3: AKS pool 48 vCPUs, dev load-test VMs 12 vCPUs.`
+Top consumers of DSv3: AKS node pools 36 vCPUs (9 × D4s_v3), dev load-test VMs 12 vCPUs, payments VMSS 8 vCPUs, other 8 vCPUs.`
             },
             {
               text: "Switch the node pool to a different VM size immediately.",
@@ -730,12 +798,12 @@ SUCCEEDED ×3
 StandardDSv3Family  <span class="t-ok">52/64</span>`
             },
             {
-              text: "Deallocate a production VM in the same region to free 8 vCPUs.",
+              text: "Deallocate the four production queue-worker instances — 8 vCPUs back.",
               ok: false,
               why: "You'd trade a live workload for headroom when the idle dev VMs do the same job for free. Damage."
             },
             {
-              text: "Shrink the AKS system pool from 3 nodes to 2 to free 8 vCPUs.",
+              text: "Shrink the AKS system pool from 3 nodes to 1 to free 8 vCPUs.",
               ok: false,
               why: "Stealing from the system pool during the busiest hour of the week risks control-plane-adjacent workloads. Wrong direction: you need more nodes, not fewer. Damage."
             }
@@ -750,7 +818,7 @@ StandardDSv3Family  <span class="t-ok">52/64</span>`
               why: "Auto-scaling is only as elastic as the quota above it. File the increase now; it typically completes in hours for standard sizes.",
               output: `<span class="t-prompt">$</span> (Portal → Contoso-Production → Usage + quotas → StandardDSv3Family)
 Request submitted: 64 → 96 vCPUs.
-Status: <span class="t-ok">Approved</span> (typical for standard increases: minutes to hours).`
+Status: In review (standard sizes: minutes to hours).`
             },
             {
               text: "Nothing — the load-test VMs freed enough quota forever.",
@@ -791,7 +859,7 @@ Runbook updated: "Pre-surge checklist — check family quotas (AKS + everything 
       ],
       hints: [
         "Quota is per family, per region. Check which family is full — and what else runs in it.",
-        "Deallocated VMs release quota; running idle ones hold it. The runbook pre-approves three specific machines.",
+        "Running VMs hold their quota even when idle. Compare what Stop does versus Deallocate.",
         "Deleting idle VMs buys one Monday. Who do you ask for permanent headroom?",
         "Quota exhaustion is a metric before it's an incident. Alert near the limit."
       ]
@@ -835,7 +903,7 @@ aks-user-8    Ready   agent   2m
             {
               text: "Two new nodes are Ready but pods remain Pending with “insufficient cpu”.",
               ok: false,
-              why: "Then something else is pinning — check pod requests against node allocatable. In tonight's room you'd have caught it already — but never close on “Ready” alone."
+              why: "Then something else is pinning — check pod requests against node allocatable. In this incident that would have shown up in the scale-up events — but never close on “Ready” alone."
             },
             {
               text: "The queue depth stops rising for now.",
@@ -910,7 +978,7 @@ User pool       6 nodes Ready · <span class="t-bad">2 nodes NotReady</span>
 
 <span class="t-dim">-- Every pre-existing node is fine. Only the two brand-new nodes are stuck.</span>` },
               { name: "Activity log", body: `2026-12-08 23:05   managedClusters/agentPools/write   security-team   "associate userDefinedRouting egress route table"
-2026-11-30 22:11   managedClusters/write   platform-deploy   "node image update (nodeconfig 20261130)"
+2026-11-30 22:11   managedClusters/write   platform-deploy   "node image update for new nodes (nodeconfig 20261130)"
 
 <span class="t-dim">-- The egress route table was attached at 23:05 last night. Everything existing kept running.</span>` },
               { name: "Access control (IAM)", body: `Role assignments (3):
@@ -991,7 +1059,7 @@ region     westeurope` }
 
 <span class="t-dim">-- Reviewed line by line, signed off, and tested at 23:30.</span>` },
               { name: "IP configurations", body: `ipconfig1    10.0.0.4 → pip-fw-a (20.72.19.10)
-ipconfig2    10.0.0.5 → pip-api-legacy (51.105.32.7)` },
+ipconfig2    10.0.0.5 → pip-api (51.105.32.7)` },
               { name: "Network rules", body: `(none matching AKS node subnet egress)` }
             ]
           },
@@ -999,10 +1067,10 @@ ipconfig2    10.0.0.5 → pip-api-legacy (51.105.32.7)` },
             section: "Monitoring",
             items: [
               { name: "Logs", body: `eastusdata.mcr.microsoft.com       214
-*.cdn.mscr.io                    1,651
+westeurope2cdn.mscr.io           1,651
 data.mcr.microsoft.com              88
 
-<span class="t-dim">-- Default-deny, working as signed off: every FQDN without a matching rule lands here.</span>`, kql: "AzureFirewallApplicationRule | where Action == \"Deny\" | summarize count() by Fqdn" }
+<span class="t-dim">-- Deny counts by FQDN, last 24 hours.</span>`, kql: "AzureFirewallApplicationRule | where Action == \"Deny\" | summarize count() by Fqdn" }
             ]
           },
         ]
@@ -1176,7 +1244,7 @@ Private endpoints       pep-acr → 10.0.2.30 (vnet-hub)
               { name: "session", body: `<span class="t-prompt">$</span> dig mcr.microsoft.com +short
 20.42.65.83
 
-<span class="t-dim">-- DNS is fine. The registry answers — something else on the path doesn't.</span>` }
+<span class="t-dim">-- mcr.microsoft.com resolves. Note the failed pull was to a different hostname.</span>` }
             ]
           },
         ]
@@ -1207,14 +1275,14 @@ Private endpoints       pep-acr → 10.0.2.30 (vnet-hub)
           why: "A believable suspect — but read the failing image's registry: mcr.microsoft.com, not acr-contoso. The private endpoint never appears in tonight's errors."
         },
         {
-          text: "The firewall allows MCR's front door but not its data endpoints and CDN.",
+          text: "The firewall allows MCR's front door but not its data endpoints.",
           ok: true,
           why: "Right. mcr.microsoft.com is the front door that serves manifests, but the layers come from data endpoints like eastusdata.mcr.microsoft.com and the CDN behind *.cdn.mscr.io. The allow-list contains the front door only. Existing nodes run on cached layers; new nodes must download cold — and every layer request dies at the firewall."
         }
       ],
       hints: [
         "mcr.microsoft.com answered, but the pull still timed out on a different host. Where do image layers actually come from? Watch the denied FQDN in the firewall log.",
-        "Old nodes: images cached last week. New nodes: cold start, everything downloaded. Why would an allow-list that worked all week break only tonight's nodes?"
+        "No allow rule matches eastusdata.mcr.microsoft.com. Diff the firewall's deny list against the application rules, line by line."
       ]
     },
     {
@@ -1222,7 +1290,7 @@ Private endpoints       pep-acr → 10.0.2.30 (vnet-hub)
       kind: "steps",
       label: "Lock 2 · Change",
       title: "Fix it",
-      intro: "Security's egress boundary stays — you're allowed to make it correct. The two stuck nodes can be replaced once egress works.",
+      intro: "Security's egress boundary stays — you're allowed to make it correct. The two stuck nodes are still wedged mid-provisioning; sort them out before 07:00.",
       stages: [
         {
           prompt: "First move?",
@@ -1270,9 +1338,9 @@ eastusdata.mcr.microsoft.com, *.cdn.mscr.io, acs-mirror.azurecr.io, …
 <span class="t-ok">(maintained by Microsoft — the list updates with the platform)</span>`
             },
             {
-              text: "Add a network rule allowing all outbound traffic to the internet.",
+              text: "Add eastusdata.mcr.microsoft.com only — the other denied hosts are just retries.",
               ok: false,
-              why: "That's not a fix, it's an apology letter to security with your signature on it. Damage."
+              why: "The deny log shows the CDN host hit 1,651 times tonight — layer traffic never touches the host you just allowed — and every data endpoint not on tonight's list fails the same way. The next cold node wedges again. Damage."
             }
           ]
         },
@@ -1330,7 +1398,7 @@ CI job 'egress-smoke' (nightly): scale node pool +1 → assert new node Ready
       hints: [
         "Denied flows leave receipts. The firewall's deny logs give you the shopping list of FQDNs.",
         "Microsoft maintains a ready-made FQDN tag for AKS platform endpoints — use it instead of hand-listing hosts.",
-        "A half-provisioned node rarely recovers on its own. Replace the instances; let the pool rebuild them clean.",
+        "A reboot doesn't re-run a failed provisioning path. What does a VMSS pool do when an instance is removed?",
         "“Works until a cold start” is testable. What nightly job would have caught tonight before the rush did?"
       ]
     },
@@ -1355,7 +1423,7 @@ CI job 'egress-smoke' (nightly): scale node pool +1 → assert new node Ready
               why: "That's the front door again — the calls that failed were to the data endpoints. Verify the whole path, not the rule that was always fine."
             },
             {
-              text: "Force one more fresh node and watch it pull images and go Ready.",
+              text: "Force one more fresh node and watch it go Ready.",
               ok: true,
               why: "The test that actually failed is the test to run: a cold node, pulling images through the firewall, going Ready. That's the provisioning path, end to end.",
               output: `<span class="t-prompt">$</span> kubectl get nodes -w
@@ -1373,7 +1441,7 @@ aks-user-11   Ready   agent   90s
             {
               text: "The new node reports Ready but scheduled pods show ImagePullBackOff.",
               ok: false,
-              why: "System images made it, but application images hit a different registry rule — keep going; egress isn't fully fixed. (Tonight's tag covers it — but this is exactly the trap to check in real life.)"
+              why: "System images made it, but application images hit a different registry rule — keep going; egress isn't fully fixed. (acr-contoso rides its private endpoint, which never crosses the firewall — but this is exactly the trap to check in real life.)"
             },
             {
               text: "The scale-up is refused by quota all over again.",
@@ -1396,7 +1464,7 @@ coredns-autoscaler-…    1/1   Running   <span class="t-ok">2m</span>`
         }
       ],
       hints: [
-        "Warm nodes proved nothing tonight. Only a genuinely cold node — pulling through the firewall — proves the fix.",
+        "Tonight's only failing path was a brand-new node's first pull. Test the path that failed, not the ones that worked.",
         "Ready isn't enough. The pods that schedule on the new node prove the whole path."
       ]
     }
