@@ -881,11 +881,11 @@ GAME.rooms.push({
   topic: "AKS · egress control · MCR data endpoints",
   difficulty: "Hard",
   par: 420,
-  runHint: "The image pull error names the host it timed out on — and it isn't mcr.microsoft.com. Cross-check the firewall's deny logs: which FQDNs are being blocked?",
+  runHint: "The change shipped at 23:05 and stayed green for six hours — until the first cold node arrived. Ask what a brand-new node does that a warm one never does, and follow one of those calls end to end.",
   briefing: [
-    "05:12. Almost home. Then a security change from earlier tonight catches up: egress from the AKS node subnet now goes through Azure Firewall with an explicit allow-list. Everything the platform team tested works — dashboards, databases, DNS.",
-    "But the autoscaler just added two nodes for the morning rush, and both are stuck half-built. Kubelet can't pull its images. The nodes that already ran are fine; only the new ones fail. The rush starts at 07:00.",
-    "Security's change was reviewed and it stays. Your job: make node provisioning work through the firewall — without opening the floodgates. Find the blocked endpoint, fix it, prove new nodes go Ready."
+    "05:12. Almost home. The autoscaler just added two nodes for the morning rush — and both are stuck half-built. Kubelet can't pull its images. The six nodes that already ran are fine; only the new ones fail. The rush starts at 07:00.",
+    "At 23:05 last night, security shipped an egress change for the AKS node subnet and tested it for six hours: dashboards, databases, DNS — all green. The change was reviewed, and it stays.",
+    "Security's on-call: “We tested everything. It stays.” Find what a brand-new node can't reach, fix it, and prove a fresh node goes Ready — without opening the floodgates."
   ],
   portal: {
     home: `Subscription: Contoso-Production · West Europe (MC_rg-payments_westeurope visible)
@@ -934,7 +934,7 @@ aks-user-1..6   Ready       14d
 aks-user-9      <span class="t-bad">NotReady</span>    26m
 aks-user-10     <span class="t-bad">NotReady</span>    26m
 
-<span class="t-dim">-- The existing nodes pulled their images at last week's node-image update — before the firewall change. A new node has no cache: it must download every image cold.</span>` },
+<span class="t-dim">-- The six older nodes have been Ready for 14 days. The two new ones have never been Ready at all.</span>` },
               { name: "Workloads (kube-system)", body: `coredns-…          1/1   Running   (on aks-sys-1)
 azure-ip-masq-…    1/1   Running   (on the old nodes)
 … all system pods healthy
@@ -950,7 +950,7 @@ azure-ip-masq-…    1/1   Running   (on the old nodes)
 Get "https://eastusdata.mcr.microsoft.com/oss/kubernetes/pause@sha256:…":
 dial tcp 52.226.139.168:443: i/o timeout"</span>
 
-<span class="t-warn">-- Note the host in the error. It is NOT mcr.microsoft.com.</span>`, kql: "KubeEvents | where TimeGenerated > ago(1h) | where Namespace == \"default\" | project TimeGenerated, Message" },
+<span class="t-dim">-- Retried for 26 minutes. Same host, same timeout, same port.</span>`, kql: "KubeEvents | where TimeGenerated > ago(1h) | where Namespace == \"default\" | project TimeGenerated, Message" },
               { name: "Alerts", body: `1 fired alert: nodes NotReady — aks-user-9/10    fired 04:46` }
             ]
           },
@@ -984,10 +984,12 @@ region     westeurope` }
           {
             section: "Settings",
             items: [
-              { name: "Application rules", body: `Rule collection aks-egress (Allow):
-  registry    https:443    targetFqdns: mcr.microsoft.com, *.blob.core.windows.net
+              { name: "Application rules", body: `Rule collection aks-egress (Allow, priority 300):
+  registry    https:443    targetFqdns: acr-contoso.azurecr.io, mcr.microsoft.com, *.blob.core.windows.net
+  updates     https:443    targetFqdns: packages.microsoft.com, apt.kubernetes.io
+  monitoring  https:443    targetFqdns: dc.services.visualstudio.com, *.monitor.azure.com
 
-<span class="t-bad">-- The allow-list contains MCR's front door — not its data endpoints.</span>` },
+<span class="t-dim">-- Reviewed line by line, signed off, and tested at 23:30.</span>` },
               { name: "IP configurations", body: `ipconfig1    10.0.0.4 → pip-fw-a (20.72.19.10)
 ipconfig2    10.0.0.5 → pip-api-legacy (51.105.32.7)` },
               { name: "Network rules", body: `(none matching AKS node subnet egress)` }
@@ -997,12 +999,130 @@ ipconfig2    10.0.0.5 → pip-api-legacy (51.105.32.7)` },
             section: "Monitoring",
             items: [
               { name: "Logs", body: `eastusdata.mcr.microsoft.com       214
+*.cdn.mscr.io                    1,651
 data.mcr.microsoft.com              88
-*.cdn.mscr.io                     1,651
 
-<span class="t-bad">-- All denied under the implicit default-deny. The image layers are being blocked at the door.</span>`, kql: "AzureFirewallApplicationRule | where Action == \"Deny\" | summarize count() by Fqdn" }
+<span class="t-dim">-- Default-deny, working as signed off: every FQDN without a matching rule lands here.</span>`, kql: "AzureFirewallApplicationRule | where Action == \"Deny\" | summarize count() by Fqdn" }
             ]
           },
+        ]
+      },
+      {
+        name: "rt-aks-egress",
+        kind: "Route table",
+        icon: "&#128710;&#65039;",
+        group: "rg-hub",
+        menu: [
+          {
+            section: "General",
+            items: [
+              { name: "Overview", body: `Route table rt-aks-egress · associated subnets: aks-node-subnet (1)` },
+              { name: "Activity log", body: `2026-12-08 23:05   routeTables/write   security-team   "associate with aks-node-subnet"
+
+<span class="t-dim">-- Last night, three minutes after the firewall change. The subnet has obeyed it ever since.</span>` },
+              { name: "Access control (IAM)", body: `Role assignments (3):
+  Owner          contoso-admins (group)
+  Contributor   platform-deploy (service principal)
+  Reader        monitoring-agent
+
+-- Nothing unusual here.` },
+              { name: "Tags", body: `env        prod
+workload   networking
+owner      security-team
+region     westeurope` }
+            ]
+          },
+          {
+            section: "Settings",
+            items: [
+              { name: "Routes", body: `0.0.0.0/0    VirtualAppliance    10.0.0.4
+
+<span class="t-dim">-- One route, written at 23:05. Everything the nodes send beyond the VNet follows it.</span>` }
+            ]
+          }
+        ]
+      },
+      {
+        name: "nsg-aks-nodes",
+        kind: "Network security group",
+        icon: "&#128275;",
+        group: "rg-payments",
+        menu: [
+          {
+            section: "General",
+            items: [
+              { name: "Overview", body: `NSG       nsg-aks-nodes
+Subnet    aks-node-subnet (associated 9 months ago)
+
+<span class="t-dim">-- The default AKS ruleset, generated at cluster creation. Nobody has touched it since.</span>` },
+              { name: "Activity log", body: `(no operations in the last 30 days)` },
+              { name: "Access control (IAM)", body: `Role assignments (3):
+  Owner          contoso-admins (group)
+  Contributor   platform-deploy (service principal)
+  Reader        monitoring-agent
+
+-- Nothing unusual here.` },
+              { name: "Tags", body: `env        prod
+workload   payments
+owner      platform-team
+region     westeurope` }
+            ]
+          },
+          {
+            section: "Settings",
+            items: [
+              { name: "Inbound security rules", body: `65000   AllowVnetInBound               VirtualNetwork → VirtualNetwork
+65001   AllowAzureLoadBalancerInBound  AzureLoadBalancer → Any
+65500   DenyAllInBound                 Any → Any` },
+              { name: "Outbound security rules", body: `65000   AllowVnetOutBound      VirtualNetwork → VirtualNetwork
+65001   AllowInternetOutBound   Internet → Any
+65500   DenyAllOutBound         Any → Any
+
+<span class="t-dim">-- Standard platform ruleset: VNet and internet outbound both allowed.</span>` }
+            ]
+          }
+        ]
+      },
+      {
+        name: "log-payments",
+        kind: "Log Analytics workspace",
+        icon: "&#128220;",
+        group: "rg-payments",
+        menu: [
+          {
+            section: "General",
+            items: [
+              { name: "Overview", body: `Workspace    log-payments (westeurope)
+Retention    30 days
+Ingestion    4.2 GB/day · 94 tables
+SKU          Per GB (pay-as-you-go)
+
+<span class="t-dim">-- Cluster events, kubelet logs, and the hub's firewall rules all land here.</span>` },
+              { name: "Activity log", body: `(no operations in the last 24 hours)` },
+              { name: "Access control (IAM)", body: `Role assignments (3):
+  Owner          contoso-admins (group)
+  Contributor   platform-deploy (service principal)
+  Reader        monitoring-agent
+
+-- Nothing unusual here.` },
+              { name: "Tags", body: `env        prod
+workload   payments
+owner      platform-team
+region     westeurope` }
+            ]
+          },
+          {
+            section: "Settings",
+            items: [
+              { name: "Tables", body: `AzureFirewallApplicationRule · AzureFirewallNetworkRule · KubeEvents · ContainerLog · AzureMetrics · … (94 total)` }
+            ]
+          },
+          {
+            section: "Monitoring",
+            items: [
+              { name: "Alerts", body: `1 rule active: node NotReady > 0    fired 04:46` }
+            ]
+          }
         ]
       },
       {
@@ -1014,10 +1134,12 @@ data.mcr.microsoft.com              88
           {
             section: "General",
             items: [
-              { name: "Overview", body: `Registry    acr-contoso (Premium, geo-replicated)
-Health      <span class="t-ok">Operational</span>
+              { name: "Overview", body: `Registry              acr-contoso (Premium, geo-replicated)
+Health                <span class="t-ok">Operational</span>
+Public network access  <span class="t-warn">Disabled — private endpoints only</span>
+Geo-replication       West Europe (primary) · North Europe
 
-<span class="t-dim">-- Healthy — and not in tonight's path. The failing pulls never touch this registry.</span>` },
+<span class="t-dim">-- All 112 application images live here, pulled over private link since August's hardening.</span>` },
               { name: "Activity log", body: `(no operations in the last 24 hours)` },
               { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
@@ -1035,7 +1157,10 @@ region     westeurope` }
             section: "Settings",
             items: [
               { name: "Repositories", body: `112 repositories · retention: 30 days · geo-replication: 2 regions` },
-              { name: "Webhooks", body: `(none)` }
+              { name: "Networking", body: `Public network access   <span class="t-warn">Disabled</span> (since August)
+Private endpoints       pep-acr → 10.0.2.30 (vnet-hub)
+
+<span class="t-dim">-- Private-only since August. Application images have always pulled fine.</span>` }
             ]
           },
         ]
@@ -1077,9 +1202,9 @@ region     westeurope` }
           why: "The kubelet works — it asks the registry and gets a network timeout reaching the data plane, not a local config error. The firewall log agrees."
         },
         {
-          text: "The node image is outdated and incompatible with the cluster.",
+          text: "The registry's private-link hardening finally bit: new nodes can't reach acr-contoso.",
           ok: false,
-          why: "The same image runs on every healthy node in the cluster. The failing step is network egress, not the image version."
+          why: "A believable suspect — but read the failing image's registry: mcr.microsoft.com, not acr-contoso. The private endpoint never appears in tonight's errors."
         },
         {
           text: "The firewall allows MCR's front door but not its data endpoints and CDN.",
