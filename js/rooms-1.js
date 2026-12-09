@@ -522,21 +522,21 @@ GAME.rooms.push({
   id: "pepdns",
   num: 2,
   name: "Who Moved My DNS?",
-  topic: "Governance · Azure Policy · Private Endpoint DNS",
-  difficulty: "Medium",
-  par: 420,
-  runHint: "Start where the failure is observed: the Cloud Shell session shows what the app VM resolves. Then ask the private endpoint what it knows — its DNS configuration tab matters tonight. The Policy initiative's remediation history is your time machine: what ran Friday evening?",
+  topic: "Governance · Central DNS · Private Endpoint DNS · legacy VNet",
+  difficulty: "Hard",
+  par: 480,
+  runHint: "Resolve the name from BOTH sides — the app VM and a hub VM — then ask who answers DNS for each path. The vnet-legacy Overview and its DNS servers setting are the heart of this one.",
   briefing: [
-    "01:32. The payments team can't reach the production SQL database. Except they can — sort of. Connections time out or fail handshakes, and one microservice swears the database “moved”.",
-    "prod-sql sits behind a Private Endpoint in the data VNet. The endpoint hasn't been touched in weeks. But Friday evening, the governance team rolled a new policy initiative across the subscription: “Enforce approved DNS zones”.",
-    "Your colleague Dev notes: “The endpoint is still there, the database is still there. Something in between changed.” Find it, fix it, prove it."
+    "01:32. Payments can't reach prod-sql since Friday evening. Your jumpbox in the hub resolves the database just fine — and connects.",
+    "The connectivity team finished the central-DNS rollout this week: every PEP now links to the central private DNS zones in rg-connectivity. The payments app, though, lives on vnet-legacy — an old VNet that predates the hub.",
+    "Marta messages: “It works from here. It doesn't work from there. So the truth is somewhere in between.” Find it, fix it, prove it."
   ],
   portal: {
     home: `Subscription: Contoso-Production (pay-as-you-go) · West Europe
-All resources: 41 · <span class="t-bad">1 active alert: payments app — database connectivity (since 01:22)</span>
+All resources: 58 · <span class="t-bad">1 active alert: payments app — database connectivity, legacy subnet only (since 01:22)</span>
 
 <span class="t-dim">-- Pick a resource on the left. Clues and dead ends both live in here.</span>`,
-    alert: { title: "Payments app — database connectivity failures", detail: "Connections to prod-sql are timing out or failing from the payments app tier.", time: "fired 01:22 · Application Insights" },
+    alert: { title: "Payments app — database connectivity failures (legacy subnet only)", detail: "Connections to prod-sql are failing from the payments app subnet. Hub connectivity is unaffected.", time: "fired 01:22 · Application Insights" },
     resources: [
       {
         name: "prod-sql",
@@ -544,49 +544,37 @@ All resources: 41 · <span class="t-bad">1 active alert: payments app — databa
         icon: "&#128451;&#65039;",
         group: "rg-data",
         menu: [
-          {
-            section: "General",
-            items: [
-              { name: "Overview", body: `Server                  prod-sql
+          { section: "General", items: [
+            { name: "Overview", body: `Server                  prod-sql
 State                   Online
 FQDN                    prod-sql.database.windows.net
 Public network access    <span class="t-ok">Disabled</span>
 Minimal TLS              1.2
 
 <span class="t-dim">-- Public network access was never enabled on the server. Whatever the apps are hitting tonight, it isn't the public front door by design.</span>` },
-              { name: "Activity log", body: `(no operations in the last 24 hours)` },
-              { name: "Access control (IAM)", body: `Role assignments (3):
+            { name: "Activity log", body: `(no operations in the last 24 hours)` },
+            { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
   Contributor   platform-deploy (service principal)
   Reader        monitoring-agent
 
--- Nothing unusual here.` },
-              { name: "Tags", body: `env        prod
-workload   payments
-owner      data-team
-region     westeurope` }
-            ]
-          },
-          {
-            section: "Settings",
-            items: [
-              { name: "Networking", body: `Firewall rules:
+<span class="t-dim">-- Nothing unusual here.</span>` },
+            { name: "Tags", body: `env        prod\nworkload   payments\nowner      data-team\nregion     westeurope` },
+          ]},
+          { section: "Settings", items: [
+            { name: "Networking", body: `Firewall rules:
   jumpbox   10.0.9.4 → 10.0.9.4   (created 8 months ago)
 
-<span class="t-dim">-- One rule for the jumpbox, unchanged for months. Not the story tonight.</span>` },
-              { name: "Private endpoint connections", body: `pep-prod-sql    state: Approved    requested by: data-team    created: 8 months ago` },
-              { name: "Microsoft Entra admin", body: `sql-admins (group) — configured 8 months ago` }
-            ]
-          },
-          {
-            section: "Monitoring",
-            items: [
-              { name: "Alerts", body: `0 fired · 1 rule active (deadlocks)` },
-              { name: "Logs", body: `<span class="t-dim">(0 rows returned)</span>
+<span class="t-dim">-- One rule for the jumpbox, unchanged for months.</span>` },
+            { name: "Private endpoint connections", body: `pep-prod-sql    state: Approved    requested by: data-team    created: 8 months ago` },
+            { name: "Microsoft Entra admin", body: `sql-admins (group) — configured 8 months ago` },
+          ]},
+          { section: "Monitoring", items: [
+            { name: "Alerts", body: `0 fired · 1 rule active (deadlocks)` },
+            { name: "Logs", kql: "AzureDiagnostics | where Category == \"Errors\" | summarize Errors = count()", body: `<span class="t-dim">(0 rows returned)</span>
 
-<span class="t-dim">-- The failing connections never reach the SQL engine. Whatever blocks them happens before SQL sees them.</span>`, kql: "AzureDiagnostics | where Category == \"Errors\" | summarize Errors = count()" }
-            ]
-          },
+<span class="t-dim">-- The failing connections never reach the SQL engine. Whatever blocks them happens before SQL sees them.</span>` },
+          ]},
         ]
       },
       {
@@ -595,87 +583,169 @@ region     westeurope` }
         icon: "&#128268;",
         group: "rg-data",
         menu: [
-          {
-            section: "General",
-            items: [
-              { name: "Overview", body: `Private endpoint     pep-prod-sql
+          { section: "General", items: [
+            { name: "Overview", body: `Private endpoint     pep-prod-sql
 Connection state     Approved
 Private IP           10.0.2.10
 Target               prod-sql (Microsoft.Sql/servers)
 Custom DNS configs   prod-sql.privatelink.database.windows.net → 10.0.2.10
 
-<span class="t-dim">-- The endpoint is healthy, approved, and still owns 10.0.2.10. Created months ago, unchanged.</span>` },
-              { name: "Activity log", body: `2026-12-04 17:41:02   privateEndpoints/privateDnsZoneGroups/delete   policy-remediation   Succeeded
-2026-12-04 17:41:04   privateEndpoints/privateDnsZoneGroups/delete   policy-remediation   Succeeded
-(no operations since)` },
-              { name: "Access control (IAM)", body: `Role assignments (3):
+<span class="t-dim">-- The endpoint is healthy, approved, and still owns 10.0.2.10.</span>` },
+            { name: "Activity log", body: `2026-12-04 17:41:02   privateEndpoints/privateDnsZoneGroups/delete   policy-remediation   (rg-data zone)    Succeeded
+2026-12-04 17:44:10   privateEndpoints/privateDnsZoneGroups/create   policy-remediation   (central zone)   Succeeded
+(no operations since)
+
+<span class="t-dim">-- Friday's remediation deleted the old zone group — then recreated it against the central zone.</span>` },
+            { name: "Access control (IAM)", body: `Role assignments (3):
   Owner          contoso-admins (group)
-  Contributor   platform-deploy (service principal)
-  Reader        monitoring-agent
+  Contributor   governance-pipeline (service principal)
+  Reader        monitoring-agent` },
+            { name: "Tags", body: `env        prod\nworkload   payments\nowner      data-team\nregion     westeurope` },
+          ]},
+          { section: "Settings", items: [
+            { name: "DNS configuration", body: `Private DNS zone groups:
+  default → privatelink.database.windows.net
+           (central zone — rg-connectivity)      status: Succeeded
 
--- Nothing unusual here.` },
-              { name: "Tags", body: `env        prod
-workload   payments
-owner      data-team
-region     westeurope` }
-            ]
-          },
-          {
-            section: "Settings",
-            items: [
-              { name: "DNS configuration", body: `Private DNS zone groups:
-<span class="t-bad">  (none)</span>
-
-<span class="t-dim">-- The zone group is what creates and maintains this endpoint's A record in the private DNS zone. This list should not be empty.</span>` },
-              { name: "Private IP configuration", body: `nic/pep-prod-sql-ip: 10.0.2.10 (static) — subnet snet-data` }
-            ]
-          },
+<span class="t-dim">-- The PEP's DNS is healthy and compliant — exactly as the policy wants it.</span>` },
+            { name: "Private IP configuration", body: `nic/pep-prod-sql-ip: 10.0.2.10 (static) — subnet snet-data` },
+          ]},
         ]
       },
       {
-        name: "privatelink.database.windows.net",
+        name: "privatelink.database.windows.net (central)",
+        kind: "Private DNS zone",
+        icon: "&#127795;",
+        group: "rg-connectivity",
+        menu: [
+          { section: "General", items: [
+            { name: "Overview", body: `Private DNS zone    privatelink.database.windows.net
+Scope               central — managed by the connectivity team
+A record sets:       27
+VNet links:          8
+
+<span class="t-dim">-- Every VNet that resolves via the hub is linked here.</span>` },
+            { name: "Activity log", body: `2026-12-04 17:44:10   privateDnsZones/A/write   policy-remediation   "prod-sql"   Succeeded
+(no operations since)
+
+<span class="t-dim">-- The zone was brought up to date on Friday evening.</span>` },
+            { name: "Access control (IAM)", body: `Role assignments (3):
+  Owner            contoso-admins (group)
+  Network Contributor   connectivity-team (group)
+  Contributor      governance-pipeline (service principal)` },
+            { name: "Tags", body: `env        prod\nscope      central-dns\nowner      connectivity-team\nregion     westeurope` },
+          ]},
+          { section: "Settings", items: [
+            { name: "VNet links", body: `vnet-hub              registration: Completed
+vnet-spoke-payroll    registration: Completed
+vnet-spoke-web        registration: Completed
+… 8 links in total
+
+<span class="t-warn">-- Every VNet that resolves via the hub is here. One old VNet isn't on the list.</span>` },
+            { name: "Records", body: `A record sets (excerpt):
+  prod-sql     → 10.0.2.10   (auto-maintained via zone group: pep-prod-sql)
+  payroll-db   → 10.0.4.5
+  reports-db   → 10.0.4.9
+
+<span class="t-dim">-- The A record payments needs exists — central, current, and healthy.</span>` },
+          ]},
+        ]
+      },
+      {
+        name: "privatelink.database.windows.net (rg-data)",
         kind: "Private DNS zone",
         icon: "&#127795;",
         group: "rg-data",
         menu: [
-          {
-            section: "General",
-            items: [
-              { name: "Overview", body: `Private DNS zone    privatelink.database.windows.net
-A record sets:      14
-VNet links:         2` },
-              { name: "Activity log", body: `2026-12-04 17:41:03   privateDnsZones/A/delete   policy-remediation   "prod-sql"   Succeeded
+          { section: "General", items: [
+            { name: "Overview", body: `Private DNS zone    privatelink.database.windows.net
+Scope               team-managed (rg-data) — superseded by the central zone
+A record sets:       13
+VNet links:           0
+
+<span class="t-dim">-- The old team zone. Nobody links to it anymore.</span>` },
+            { name: "Activity log", body: `2026-12-04 17:41:03   privateDnsZones/A/delete                     "prod-sql"      Succeeded
+2026-12-04 17:41:05   privateDnsZones/virtualNetworkLinks/delete   "vnet-legacy"   Succeeded
 (no operations since)
 
-<span class="t-dim">-- An A record was deleted from this zone on Friday evening.</span>` },
-              { name: "Access control (IAM)", body: `Role assignments (3):
+<span class="t-warn">-- Friday's cleanup removed the stale record — and the legacy VNet's only link.</span>` },
+            { name: "Access control (IAM)", body: `Role assignments (2):
   Owner          contoso-admins (group)
-  Contributor   platform-deploy (service principal)
-  Reader        monitoring-agent
+  Contributor   data-team (group)
 
--- Nothing unusual here.` },
-              { name: "Tags", body: `env        prod
-workload   data
-owner      data-team
-region     westeurope` }
-            ]
-          },
-          {
-            section: "Settings",
-            items: [
-              { name: "Records", body: `A record sets:
+<span class="t-dim">-- Nothing unusual here.</span>` },
+            { name: "Tags", body: `env        prod\nworkload   data\nowner      data-team\nregion     westeurope` },
+          ]},
+          { section: "Settings", items: [
+            { name: "VNet links", body: `(0 links)
+
+<span class="t-bad">-- vnet-legacy's link to this zone was removed on Friday evening.</span>` },
+            { name: "Records", body: `A record sets (excerpt):
   bi-db        → 10.0.2.11
-  reports-db   → 10.0.2.9
-  cache-pep    → 10.0.3.7
   analytics-db → 10.0.2.12
 
-<span class="t-dim">-- Scan the list. One database that payments uses isn't on it.</span>` },
-              { name: "Virtual network links", body: `vnet-apps   registration: Completed   auto-registration: enabled
-vnet-mgmt   registration: Completed   auto-registration: disabled
+<span class="t-dim">-- prod-sql isn't here anymore. Its record moved to the central zone on Friday.</span>` },
+          ]},
+        ]
+      },
+      {
+        name: "vnet-legacy",
+        kind: "Virtual network",
+        icon: "&#128376;&#65039;",
+        group: "rg-data",
+        menu: [
+          { section: "General", items: [
+            { name: "Overview", body: `VNet          vnet-legacy (10.9.0.0/16) — predates the hub
+Subnets       snet-app (10.9.1.0/24), snet-dns (10.9.9.0/24)
+DNS servers   custom — 10.9.9.4, 10.9.9.5 (self-managed)
 
-<span class="t-dim">-- The zone is still linked to the app VNet. The zone itself didn't go anywhere.</span>` }
-            ]
-          },
+<span class="t-dim">-- This VNet has never used the hub's central resolution path.</span>` },
+            { name: "Activity log", body: `(no operations in months)
+
+<span class="t-dim">-- Not even Friday's cleanup touched this VNet directly. Whatever changed, it changed somewhere else.</span>` },
+            { name: "Access control (IAM)", body: `Role assignments (2):
+  Owner          contoso-admins (group)
+  Contributor   legacy-apps (group)` },
+            { name: "Tags", body: `env        prod\nworkload   payments\nowner      legacy-apps\nregion     westeurope` },
+          ]},
+          { section: "Settings", items: [
+            { name: "DNS servers", body: `DNS servers:            10.9.9.4, 10.9.9.5  (custom)
+Azure-provided DNS:     overridden
+
+-- Apps here ask the DNS VMs. The DNS VMs forward Azure names to 168.63.129.16.
+-- Azure DNS answers private zones from the VNet's own zone links.` },
+            { name: "Subnets", body: `snet-app    10.9.1.0/24   NSG: nsg-app-legacy
+snet-dns    10.9.9.0/24   NSG: nsg-dns` },
+          ]},
+        ]
+      },
+      {
+        name: "dns-vm01",
+        kind: "Virtual machine · DNS",
+        icon: "&#128421;&#65039;",
+        group: "rg-data",
+        menu: [
+          { section: "General", items: [
+            { name: "Overview", body: `VM            dns-vm01 (+ dns-vm02)
+Role          self-managed DNS (Windows Server)
+State         <span class="t-ok">Running</span> — up 318 days
+Last config change   2025-06-14
+
+<span class="t-dim">-- The legacy VNet's entire path to name resolution.</span>` },
+            { name: "Activity log", body: `(no operations in months)` },
+            { name: "Access control (IAM)", body: `Role assignments (2):
+  Owner          contoso-admins (group)
+  Contributor   legacy-apps (group)` },
+            { name: "Tags", body: `env        prod\nrole       dns\nowner      legacy-apps\nregion     westeurope` },
+          ]},
+          { section: "Settings", items: [
+            { name: "Forwarders", body: `DNS forwarders:
+  168.63.129.16   (Azure-provided DNS)
+
+-- It forwards Azure names to Azure DNS — which answers private zones
+-- from the VNet's zone links. It holds no private zones of its own.` },
+            { name: "Local zones", body: `2 local zones (legacy.contoso.net, legacy.internal) — none of them privatelink` },
+          ]},
         ]
       },
       {
@@ -683,75 +753,30 @@ vnet-mgmt   registration: Completed   auto-registration: disabled
         kind: "Policy initiative",
         icon: "&#9878;&#65039;",
         menu: [
-          {
-            section: "General",
-            items: [
-              { name: "Overview", body: `Initiative    Enforce approved DNS zones
-Definition    "Only approved private DNS zones may be linked to VNets; endpoint zone groups are non-compliant"
+          { section: "General", items: [
+            { name: "Overview", body: `Initiative    Enforce approved DNS zones
+Definition   "PEP zone groups must target central zones (rg-connectivity);
+              non-central private DNS zones must not be linked to VNets"
 Assigned      2026-12-04 17:20 · subscription Contoso-Production
-Compliance    <span class="t-bad">1 non-compliant</span> of 27 resources
+Compliance    <span class="t-ok">27/27 compliant</span> (3 remediations completed Friday)
 
-<span class="t-warn">-- Deployed Friday evening, and it had opinions.</span>` },
-              { name: "Access control (IAM)", body: `Role assignments (2):
+<span class="t-dim">-- The policy did exactly what it said it would. Nothing failed.</span>` },
+            { name: "Access control (IAM)", body: `Role assignments (2):
   Owner          contoso-admins (group)
   Contributor   governance-pipeline (service principal)
 
 <span class="t-dim">-- The governance pipeline has rights to remediate.</span>` },
-              { name: "Tags", body: `env        prod
-workload   governance
-owner      governance-team
-region     westeurope` }
-            ]
-          },
-          {
-            section: "Settings",
-            items: [
-              { name: "Compliance", body: `Non-compliant (1):
-  Microsoft.Network/privateEndpoints/privateDnsZoneGroups — pep-prod-sql` },
-              { name: "Remediation history", body: `2026-12-04 17:41:02   delete privateEndpoints/privateDnsZoneGroups (pep-prod-sql)    <span class="t-bad">Succeeded</span>
-2026-12-04 17:41:04   delete privateEndpoints/privateDnsZoneGroups (pep-cache)         <span class="t-bad">Succeeded</span>
-2026-12-04 17:41:05   delete privateEndpoints/privateDnsZoneGroups (pep-reports)      <span class="t-bad">Succeeded</span>
+            { name: "Tags", body: `env        prod\nscope      governance\nowner      governance-team\nregion     westeurope` },
+          ]},
+          { section: "Settings", items: [
+            { name: "Compliance", body: `Non-compliant: 0 — all remediations Succeeded` },
+            { name: "Remediation history", body: `2026-12-04 17:41:02   delete PEP zone group (pep-prod-sql → rg-data zone)     <span class="t-bad">Succeeded</span>
+2026-12-04 17:44:10   create PEP zone group (pep-prod-sql → central zone)      <span class="t-bad">Succeeded</span>
+2026-12-04 17:41:05   delete zone link (vnet-legacy → rg-data zone)            <span class="t-bad">Succeeded</span>
+2026-12-04 17:41:07   delete zone link (vnet-reporting → rg-data zone)        <span class="t-bad">Succeeded</span>
 
-<span class="t-warn">-- Friday evening's remediation found the PEP's DNS zone group non-compliant — and deleted it.</span>` }
-            ]
-          },
-        ]
-      },
-      {
-        name: "vnet-apps",
-        kind: "Virtual network",
-        icon: "&#128376;&#65039;",
-        group: "rg-data",
-        menu: [
-          {
-            section: "General",
-            items: [
-              { name: "Overview", body: `VNet          vnet-apps (10.0.0.0/16)
-Subnets       snet-app (10.0.1.0/24), snet-mgmt (10.0.9.0/24)
-DNS servers   (default — Azure provided)
-
-<span class="t-dim">-- Nothing changed here tonight.</span>` },
-              { name: "Activity log", body: `(no operations in the last 24 hours)` },
-              { name: "Access control (IAM)", body: `Role assignments (3):
-  Owner          contoso-admins (group)
-  Contributor   platform-deploy (service principal)
-  Reader        monitoring-agent
-
--- Nothing unusual here.` },
-              { name: "Tags", body: `env        prod
-workload   payments
-owner      data-team
-region     westeurope` }
-            ]
-          },
-          {
-            section: "Settings",
-            items: [
-              { name: "Subnets", body: `snet-app    10.0.1.0/24   NSG: nsg-app    (delegation: none)
-snet-mgmt   10.0.9.0/24   NSG: nsg-mgmt   (delegation: none)` },
-              { name: "DNS servers", body: `(default — Azure-provided DNS)` }
-            ]
-          },
+<span class="t-warn">-- Every task green. Every task correct. And somewhere, payments broke.</span>` },
+          ]},
         ]
       },
       {
@@ -759,20 +784,27 @@ snet-mgmt   10.0.9.0/24   NSG: nsg-mgmt   (delegation: none)` },
         kind: "Terminal",
         icon: "&#9000;",
         menu: [
-          {
-            section: "Sessions",
-            items: [
-              { name: "app-vm01 (via Bastion)", body: `<span class="t-prompt">app-vm01&gt;</span> nslookup prod-sql.database.windows.net
-Server:  UnKnown (168.63.129.16)
+          { section: "Sessions", items: [
+            { name: "app-vm01 (vnet-legacy, via Bastion)", body: `<span class="t-prompt">app-vm01&gt;</span> nslookup prod-sql.database.windows.net
+Server:  dns-vm01.legacy.contoso.net (10.9.9.4)
 
 Name:    prod-sql.database.windows.net
 <span class="t-bad">Address:  20.105.213.115</span>
 
-<span class="t-bad">-- 20.x is the PUBLIC SQL endpoint. The app VNet should be getting 10.0.2.10 via the private endpoint.</span>` }
-            ]
-          },
+<span class="t-bad">-- The legacy DNS VMs answer with the PUBLIC SQL endpoint.</span>` },
+            { name: "jumpbox (vnet-hub)", body: `<span class="t-prompt">jumpbox&gt;</span> nslookup prod-sql.database.windows.net
+Server:  UnKnown (168.63.129.16)
+
+Name:    prod-sql.database.windows.net
+<span class="t-ok">Address:  10.0.2.10</span>   (CNAME → prod-sql.privatelink.database.windows.net)
+
+<span class="t-prompt">jumpbox&gt;</span> Test-NetConnection prod-sql.database.windows.net -Port 1433
+RemoteAddress: 10.0.2.10   TcpTestSucceeded: <span class="t-ok">True</span>
+
+<span class="t-dim">-- Same subscription. Same database. Same moment. Two different answers.</span>` },
+          ]},
         ]
-      }
+      },
     ]
   },
   locks: [
@@ -781,32 +813,32 @@ Name:    prod-sql.database.windows.net
       kind: "choice",
       label: "Lock 1 · Investigate",
       title: "Find the cause",
-      prompt: "Payments started failing after Friday evening's governance rollout. What happened?",
+      prompt: "From the hub it resolves and connects; from the payments subnet it doesn't. What happened?",
       options: [
         {
-          text: "Someone deleted the private endpoint and recreated it without DNS.",
+          text: "The SQL server's public network access was re-enabled over the weekend.",
           ok: false,
-          why: "The endpoint shows Approved with its IP, created months ago. Nobody recreated it."
+          why: "Public network access has been Disabled the whole time — and it wouldn't explain two different answers for two different VNets."
         },
         {
-          text: "The governance policy's remediation deleted the private endpoint's DNS zone group.",
+          text: "The central-DNS cleanup removed vnet-legacy's zone link — its DNS path lost the private answer.",
           ok: true,
-          why: "Right. Friday's “Enforce approved DNS zones” remediation treated the PEP's DNS zone group as non-compliant and deleted it. With the zone group gone, the A record in privatelink.database.windows.net disappeared — and without that override, prod-sql.database.windows.net falls back to its public DNS answer."
+          why: "Right. The PEP was relinked to the central zone, and the hub and modern spokes resolve perfectly. But vnet-legacy never used central resolution: its DNS VMs forward to Azure DNS, which answers private zones from the VNet's own links. Friday's remediation deleted that non-compliant link — so from the legacy VNet, the private answer ceased to exist."
         },
         {
-          text: "Azure DNS had an outage over the weekend affecting some regions.",
+          text: "Azure DNS had a regional resolution outage over the weekend, now resolved.",
           ok: false,
-          why: "There was no Azure-wide DNS incident, and everything else in the VNet resolves fine."
+          why: "There was no outage — and the hub path resolves and connects fine, right now, through Azure DNS."
         },
         {
-          text: "The SQL server's public network access was re-enabled.",
+          text: "The private endpoint was recreated on Friday without its DNS zone group.",
           ok: false,
-          why: "Worth checking someday — but it wouldn't change what the name resolves to from inside the VNet. The lookup itself is the clue."
+          why: "The PEP was never recreated — and its DNS configuration shows a healthy zone group pointing at the central zone. The PEP is the healthiest thing in this room."
         }
       ],
       hints: [
-        "Compare what the private endpoint knows (10.0.2.10) with what the app is told (20.105.213.115). What sits between them?",
-        "The activity log names the exact operation that ran Friday evening. What does a privateDnsZoneGroups/delete do to the A record?"
+        "Two clients, two answers. What answers DNS for each of them — and what does each one know?",
+        "The PEP and the central zone both look healthy. What's different about the VNet the app runs on?"
       ]
     },
     {
@@ -814,117 +846,120 @@ Name:    prod-sql.database.windows.net
       kind: "steps",
       label: "Lock 2 · Change",
       title: "Fix it",
-      intro: "Restore private resolution for prod-sql. The subscription policy keeps re-remediating whatever doesn't match its definition — keep that in mind.",
+      intro: "Restore payments without recreating what the policy just removed. You know what broke — make the legacy path whole again.",
       stages: [
         {
           prompt: "First move?",
           options: [
             {
-              text: "Recreate the A record manually in privatelink.database.windows.net and hope.",
+              text: "Restart the private endpoint — it may simply be wedged.",
               ok: false,
-              why: "The zone group is the thing that creates and maintains that record. A hand-made A record is unmanaged — and the next remediation cycle can undo it again. Fix the cause first."
+              why: "A restart changes nothing about resolution, and drops the endpoint for a minute. Damage."
             },
             {
-              text: "Exempt the private endpoints (or fix the policy) before rebuilding anything.",
+              text: "Check the SQL server's firewall rules for the app subnet again.",
+              ok: false,
+              why: "The hub path connects — the server and its firewall were never the problem. Wrong layer."
+            },
+            {
+              text: "Reproduce both lookups and trace who answers DNS on each side.",
               ok: true,
-              why: "Right order of operations. If you rebuild the zone group while the policy still considers it non-compliant, Friday's remediation becomes Tuesday's outage.",
-              output: `<span class="t-prompt">$</span> az policy exemption create --name exempt-pep-dns-zones \\
-    --policy-assignment "/subscriptions/…/providers/Microsoft.Authorization/policyAssignments/enforce-approved-dns-zones" \\
-    --scope "/subscriptions/…/resourceGroups/rg-data" …
-Exemption created. Remediation will skip private endpoint resources in rg-data.`
-            },
-            {
-              text: "Delete the privatelink.database.windows.net zone and start fresh.",
-              ok: false,
-              why: "That zone serves every database private endpoint in the subscription. You'd break more than payments. Damage."
+              why: "Before touching anything, pin down the difference: app VM → 10.9.9.4 → public answer; jumpbox → Azure DNS → 10.0.2.10. One subscription, two DNS paths, two truths.",
+              output: `<span class="t-prompt">app-vm01&gt;</span> nslookup prod-sql.database.windows.net
+Server:  10.9.9.4   →   <span class="t-bad">20.105.213.115</span>
+
+<span class="t-prompt">jumpbox&gt;</span> nslookup prod-sql.database.windows.net
+Server:  168.63.129.16 (Azure DNS)   →   <span class="t-ok">10.0.2.10</span>
+
+<span class="t-dim">-- The database is fine. The endpoint is fine. The question is who answers for the legacy VNet.</span>`
             }
           ]
         },
         {
-          prompt: "The policy is exempted. Now restore resolution:",
+          prompt: "The PEP's zone group points at the central zone, and the central zone has the A record. Why does vnet-legacy still get the public answer?",
           options: [
             {
-              text: "Recreate the DNS zone group on the private endpoint, pointing at the private DNS zone.",
+              text: "Azure DNS doesn't resolve private zones for custom-DNS VNets.",
+              ok: false,
+              why: "It does — via the zone's VNet links, no matter which DNS server forwards the query. The mechanism exists; the legacy VNet just isn't in it."
+            },
+            {
+              text: "The central zone requires client registration before it answers.",
+              ok: false,
+              why: "Private DNS zones don't register clients — they answer from record sets and VNet links. Registration isn't the gate."
+            },
+            {
+              text: "vnet-legacy isn't linked to the central zone — its DNS VMs forward to Azure DNS.",
               ok: true,
-              why: "The zone group re-registers the endpoint's A record in the zone — prod-sql → 10.0.2.10 — and keeps it maintained automatically, tracking the endpoint's IP without a human in the loop.",
-              output: `<span class="t-prompt">$</span> az network private-endpoint dns-zone-group create -g rg-data \\
-    --endpoint-name pep-prod-sql -n default --zone-name privatelink.database.windows.net \\
-    --private-dns-zone "/subscriptions/…/resourceGroups/rg-data/providers/Microsoft.Network/privateDnsZones/privatelink.database.windows.net"
-{
-  "privateDnsZoneConfigs": [
-    { "recordSets": [ { "fqdn": "prod-sql.privatelink.database.windows.net", "ipAddresses": [ "10.0.2.10" ] } ] }
-  ]
-}`
-            },
-            {
-              text: "Add a static A record in a public DNS zone pointing prod-sql at the private IP.",
-              ok: false,
-              why: "Publishing private IPs in public DNS is both broken and a security smell. Never do this. Damage."
-            },
-            {
-              text: "Delete and recreate the private endpoint from scratch, DNS included.",
-              ok: false,
-              why: "Twenty minutes of churn, a new IP, and stale references everywhere — to rebuild something the zone group re-created in seconds."
+              why: "Right. Azure DNS (168.63.129.16) answers private zones from the VNet's linked zones. Modern spokes resolve via the hub's links — vnet-legacy's only link was the non-compliant one, deleted Friday. Its DNS VMs forward faithfully to Azure DNS, which now has no private answer for that VNet.",
+              output: `<span class="t-prompt">$</span> az network private-dns link list -g rg-connectivity \\
+    -z privatelink.database.windows.net --query "[].virtualNetwork.id" -o tsv | grep legacy
+<span class="t-bad">(no results — vnet-legacy has no link to the central zone)</span>
+
+<span class="t-prompt">$</span> az network vnet show -n vnet-legacy --query "dhcpOptions.dnsServers"
+[ "10.9.9.4", "10.9.9.5" ]   <span class="t-warn">— and the DNS VMs forward to 168.63.129.16</span>`
             }
           ]
         },
         {
-          prompt: "The A record is back in the private zone — but the app VM still resolves the public IP. Why, and what do you do?",
+          prompt: "Restore resolution for vnet-legacy tonight — compliantly:",
           options: [
             {
-              text: "Restart the SQL server — maybe its DNS cache is stale.",
+              text: "Create a new team zone in rg-data and link it to vnet-legacy.",
               ok: false,
-              why: "The database was never confused — your apps' DNS caches are. The server can't help you."
+              why: "That recreates exactly the non-compliant pattern the policy just removed — the next remediation cycle would delete it again. Damage."
             },
             {
-              text: "Wait for DNS propagation to complete across the internet.",
+              text: "Add a static A record for prod-sql on the legacy DNS VMs.",
               ok: false,
-              why: "There's nothing to propagate — the public record never changed. The private answer changed, and only cached clients on your side are behind."
+              why: "It works tonight — and rots the first time the PEP's IP changes. Hand-maintained records are how this mess started. Damage."
             },
             {
-              text: "Check the VNet's link to the private zone, then flush DNS on the clients.",
+              text: "Link the central privatelink zone to vnet-legacy.",
               ok: true,
-              why: "Both conditions matter: the zone must be linked to the VNet, and clients must actually re-ask. Stale caches happily keep serving the public IP until the old TTL expires.",
-              output: `<span class="t-prompt">$</span> az network private-dns link list -g rg-data -z privatelink.database.windows.net --query "[].virtualNetwork.id"
-[ "/subscriptions/…/virtualNetworks/vnet-apps" ]   <span class="t-ok">— zone is linked</span>
+              why: "One link, fully compliant: Azure DNS now answers privately for queries coming from vnet-legacy, and the DNS VMs' existing forwarder does the rest. Nothing new to maintain.",
+              output: `<span class="t-prompt">$</span> az network private-dns link create -g rg-connectivity \\
+    -z privatelink.database.windows.net -n vnet-legacy \\
+    --virtual-network vnet-legacy --registration-enabled false
+'Succeeded' — central zone now answers for vnet-legacy too.
 
 <span class="t-prompt">app-vm01&gt;</span> ipconfig /flushdns
 <span class="t-prompt">app-vm01&gt;</span> nslookup prod-sql.database.windows.net
-prod-sql.database.windows.net  →  CNAME prod-sql.privatelink.database.windows.net  →  <span class="t-ok">10.0.2.10</span>`
+Server:  10.9.9.4
+Name:    prod-sql.database.windows.net
+<span class="t-ok">Address:  10.0.2.10</span>   (CNAME → prod-sql.privatelink.database.windows.net)`
             }
           ]
         },
         {
-          prompt: "Payments resolves privately again. The CAB asks how you prevent a repeat. What's the honest answer?",
+          prompt: "Payments is resolving again. What prevents the next legacy VNet from breaking?",
           options: [
             {
-              text: "Trust the governance team not to deploy policies like that again.",
+              text: "Exempt vnet-legacy from the policy assignment for good.",
               ok: false,
-              why: "Governance will deploy policies again — that's their job. The gap was process: destructive remediation on DNS resources without validation. Say that out loud, then fix the process."
+              why: "The policy was never violating the legacy VNet — its resolution never depended on the policy in the first place. Exemptions don't restore DNS paths; they just widen governance gaps."
             },
             {
-              text: "Fix the policy definition, and alert on private DNS deletions.",
+              text: "Keep a frozen copy of the old rg-data zone for emergencies.",
+              ok: false,
+              why: "A frozen zone is a stale zone. DNS that isn't maintained is DNS that lies quietly until it pages someone."
+            },
+            {
+              text: "Migrate vnet-legacy to central resolution, and alert on zone-link deletions.",
               ok: true,
-              why: "The policy can be made compliant with the architecture it governs — and until then, deletions of private DNS resources should alert within minutes, not be discovered by the payments team.",
-              output: `<span class="t-prompt">$</span> az monitor activity-log alert create --name pep-dns-delete-alert \\
-    --condition "operationName=Microsoft.Network/privateEndpoints/privateDnsZoneGroups/delete" …
-Alert 'pep-dns-delete-alert' created — targets: platform on-call.
-Governance ticket filed: policy definition updated to exempt PEP zone groups;
-remediation re-run in a test subscription first.`
-            },
-            {
-              text: "Hardcode 10.0.2.10 into every app's connection string so DNS stops mattering.",
-              ok: false,
-              why: "That trades one fragility for a worse one — IPs change, old IPs get reused, and you'd never notice DNS breaking again until it really matters. Damage."
+              why: "The durable fix: retire the self-managed DNS VMs and resolve via the hub like everyone else — and alert so the next zone-link deletion pages someone instead of surprising payments.",
+              output: `Migration ticket filed: "vnet-legacy → central DNS resolution (retire dns-vm01/02)."
+Alert created: privateDnsZones/virtualNetworkLinks/delete → platform on-call, any zone, any VNet.
+Runbook updated: "Central-DNS enforcement checklist — inventory custom-DNS VNets before rollout."`
             }
           ]
         }
       ],
       hints: [
-        "If the policy re-runs tonight, it deletes whatever you rebuild. Fix the cause before the symptom.",
-        "The zone group is what creates and maintains the PEP's A record. Rebuild the managed thing — not a hand-made record.",
-        "New record, old answers: DNS caches on the client don't expire just because you fixed the zone.",
-        "Deletions of private DNS resources should page someone within minutes. What provides that?"
+        "Two clients, two answers. Pin down who answers DNS for each before touching anything.",
+        "The PEP and the central zone are both healthy. Ask what Azure DNS needs to answer a private zone for a VNet.",
+        "A link on the central zone is compliant, self-maintaining, and one command. Static records and rogue zones are neither.",
+        "The policy enforcement worked perfectly. What was never planned is the migration of legacy VNets to central resolution."
       ]
     },
     {
@@ -932,31 +967,32 @@ remediation re-run in a test subscription first.`
       kind: "steps",
       label: "Lock 3 · Test",
       title: "Prove it",
-      intro: "Prove to Dev — and the change board — that payments reach the database privately.",
+      intro: "Marta wants proof from the failing side — not another demo from the hub.",
       stages: [
         {
-          prompt: "Pick your proof:",
+          prompt: "How do you prove it?",
           options: [
             {
-              text: "The private endpoint shows a healthy Approved state in the portal.",
+              text: "Show the central zone's A record in the portal, again.",
               ok: false,
-              why: "It was Approved all weekend — while traffic went to the public endpoint. Resource status is not a data path."
+              why: "It was there all through the incident. The record was never the problem — the legacy VNet's absence from the zone was."
             },
             {
-              text: "From inside the VNet: resolve the name, then connect on port 1433.",
+              text: "Confirm the PEP still shows Approved in the portal.",
+              ok: false,
+              why: "Approved all weekend. Resource status never proved a data path — especially not from the side that was broken."
+            },
+            {
+              text: "Resolve and connect from the app subnet, via its own DNS servers.",
               ok: true,
-              why: "Resolve to the private IP, then connect on 1433. That's the full data path, verified from the client's side.",
+              why: "The exact path that was broken: ask the legacy DNS VMs, get the private answer, open the connection.",
               output: `<span class="t-prompt">app-vm01&gt;</span> nslookup prod-sql.database.windows.net
-Address:  <span class="t-ok">10.0.2.10</span>
+Server:  10.9.9.4 (dns-vm01)
+Name:    prod-sql.database.windows.net
+<span class="t-ok">Address:  10.0.2.10</span>
 
 <span class="t-prompt">app-vm01&gt;</span> Test-NetConnection prod-sql.database.windows.net -Port 1433
-RemoteAddress       : 10.0.2.10
-TcpTestSucceeded    : <span class="t-ok">True</span>`
-            },
-            {
-              text: "Show the SQL server's firewall rules allow the app subnet.",
-              ok: false,
-              why: "With a private endpoint, the public firewall rules aren't even in the path — and it still doesn't prove where the name resolves."
+RemoteAddress: 10.0.2.10   TcpTestSucceeded: <span class="t-ok">True</span>`
             }
           ]
         },
@@ -964,40 +1000,40 @@ TcpTestSucceeded    : <span class="t-ok">True</span>`
           prompt: "Which result closes the incident?",
           options: [
             {
-              text: "It resolves to 10.0.2.10 and connects on 1433 from the app subnet.",
+              text: "The hub path still resolves and connects too.",
+              ok: false,
+              why: "It never broke. That's the control, not the proof."
+            },
+            {
+              text: "It resolves publicly, but the SQL firewall blocks it.",
+              ok: false,
+              why: "Then you fixed nothing — you'd be describing the outage, not the recovery."
+            },
+            {
+              text: "Via 10.9.9.4 it resolves to 10.0.2.10, and 1433 connects.",
               ok: true,
-              why: "Private answer, private path, open connection. Payments is back on the private endpoint. Lock open."
-            },
-            {
-              text: "The connection string now hardcodes 10.0.2.10, so DNS stops mattering.",
-              ok: false,
-              why: "Hardcoding IPs is how you earn next quarter's outage. The hostname must resolve correctly on its own."
-            },
-            {
-              text: "The name resolves to 10.0.2.10 but port 1433 is refused from the app subnet.",
-              ok: false,
-              why: "Half a proof. That would point at an NSG between the subnets — not tonight's incident, but worth a follow-up before you celebrate."
+              why: "Proven on the exact path that was broken: legacy DNS, private answer, open connection. Lock open."
             }
           ]
         }
       ],
       hints: [
-        "Status fields lied all weekend. Prove the data path: resolve the name, then connect on 1433.",
-        "Resolution is half the proof. What proves the packets?"
+        "The hub was never broken — prove the fix on the exact path that was.",
+        "Resolution is half the proof. The other half is a TCP connection on 1433."
       ]
     }
   ],
   debrief: {
-    happened: "A governance policy deployed Friday evening — “Enforce approved DNS zones” — flagged private endpoint DNS zone groups as non-compliant, and its remediation task deleted them. Deleting the zone group removed the A record for prod-sql from privatelink.database.windows.net, so apps resolving prod-sql.database.windows.net fell back to SQL's public endpoint. The private endpoint itself was untouched and healthy the whole time.",
-    fix: "Exempt (or fix) the policy first so remediation doesn't undo your work, then recreate the DNS zone group on the private endpoint so the A record is re-registered and maintained automatically. Confirm the VNet link to the private zone, then flush DNS caches or restart apps so clients re-resolve.",
-    prevent: "Private DNS zone groups are the managed way to maintain PEP records — never hand-maintain A records. Test policy initiatives (especially with destructive remediation) in a non-production subscription first, and prefer audit mode until the compliance picture is proven. Alert on deletions of private DNS resources so governance drift pages an engineer instead of surprising the payments team.",
+    happened: "The central-DNS rollout left the PEP fully compliant: zone group relinked to the central zone in rg-connectivity, A record healthy, hub and modern spokes resolving perfectly. But payments runs on vnet-legacy — a VNet that predates the hub and never used central resolution. Its self-managed DNS VMs forward to Azure DNS, which answers private zones from a VNet's own links. Friday's remediation deleted vnet-legacy's non-compliant zone link as part of the cleanup, so from the legacy VNet the private answer simply ceased to exist — while the hub kept working.",
+    fix: "Link the central private DNS zone to vnet-legacy: Azure DNS then answers privately for queries originating from that VNet, through the DNS VMs' existing forwarder to 168.63.129.16. Verify from the failing side — resolve via the legacy DNS servers and connect on 1433 — not from the hub.",
+    prevent: "Legacy VNets are where central-DNS enforcement bites hardest. Inventory VNets with custom DNS servers before enforcing zone policies, migrate them to the central resolution path (hub resolver or Azure-provided DNS) and retire self-managed DNS, alert on zone-link deletions, and test enforcement against a legacy VNet before rolling out. A PEP can be perfectly compliant while a legacy path is silently broken.",
     links: [
-      { label: "Private Endpoint DNS integration", url: "https://learn.microsoft.com/azure/private-link/private-endpoint-dns" },
-      { label: "Private DNS zone groups", url: "https://learn.microsoft.com/azure/private-link/private-endpoint-dns#private-dns-zone-groups" },
+      { label: "Private Endpoint DNS — central DNS managed zones", url: "https://learn.microsoft.com/azure/private-link/private-endpoint-dns#central-dns-managed-zones" },
+      { label: "Name resolution for VMs (custom DNS servers & Azure DNS)", url: "https://learn.microsoft.com/azure/virtual-network/virtual-networks-name-resolution-for-vms-and-role-instances" },
       { label: "Remediate non-compliant resources with Azure Policy", url: "https://learn.microsoft.com/azure/governance/policy/how-to/remediate-resources" }
     ]
   }
-});
+});;
 
 /* ============================================================
    ROOM 3 — Azure Firewall migration missed a public IP (hairpin)
