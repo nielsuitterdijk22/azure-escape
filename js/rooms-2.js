@@ -454,7 +454,7 @@ GAME.rooms.push({
   topic: "AKS · cluster autoscaler · subscription quota",
   difficulty: "Medium",
   par: 420,
-  runHint: "Follow the refusal: the AKS Insights tab names the operation that failed. The Quotas view tells you what's full — and the dev-test VM tells you who's holding it.",
+  runHint: "Follow the refusal: the cluster's events name the operation that failed, and the limit it quotes. Platform limits live at the subscription — read what the subscription runs in-region, and find who's holding the family hostage.",
   briefing: [
     "04:05. The Monday-morning European surge arrived early. The autoscaler sees the demand, tries to add nodes, and fails. Pods sit Pending. The payments queue is 40,000 deep and growing.",
     "Your AKS user node pool runs Standard_D4s_v3 VMs in West Europe. The autoscaler has headroom configured (max 10 nodes), the API server is fine, and the six existing nodes are healthy — there just aren't enough of them, and new ones won't come.",
@@ -525,31 +525,61 @@ StandardDSv3Family Cores quota. Additional vCPUs needed: 4.</span>
         ]
       },
       {
-        name: "Quotas",
-        kind: "West Europe usage",
+        name: "Contoso-Production",
+        kind: "Subscription",
         icon: "&#128202;",
         menu: [
           {
             section: "General",
             items: [
-              { name: "Overview", body: `Name                                       Current   Limit
-Total Regional vCPUs in West Europe           142      200
-<span class="t-bad">Standard DSv3 Family vCPUs in West Europe      64       64</span>
-Standard DSv5 Family vCPUs in West Europe       12       40
+              { name: "Overview", body: `Subscription    Contoso-Production (pay-as-you-go)
+State           Enabled
+Location        West Europe
+Resources       64
+Spend (MTD)     €48,211
 
-<span class="t-bad">-- The D4s_v3 family quota is FULL: 64 of 64. Every new node needs 4 more.</span>` },
-              { name: "Usage history", body: `(no quota increase requests in the last 90 days)
+<span class="t-dim">-- The subscription view. Billing, policy, and every platform limit in this region lives at this scope.</span>` },
+              { name: "Activity log", body: `2026-12-08 02:14   costExports/write   finops-pipeline   "monthly cost export"
+2026-12-08 02:14   tags/write          finops-pipeline   "sync cost-center tags"
+(no compute or networking operations — tonight's refusals don't show here)
 
-<span class="t-dim">-- Nobody has ever asked for more headroom in this family.</span>` }
+<span class="t-dim">-- Quiet tonight. Quota isn't an operation you can audit — it's a ceiling you can only read.</span>` },
+              { name: "Access control (IAM)", body: `Role assignments (3):
+  Owner          contoso-admins (group)
+  Contributor   platform-deploy (service principal)
+  Reader        monitoring-agent
+
+-- Nothing unusual here.` },
+              { name: "Tags", body: `cost-center   cc-214
+env           prod
+region        westeurope` }
             ]
           },
           {
             section: "Settings",
             items: [
-              { name: "Increase request", body: `Quota increase request: (none open)
-Support plan: Standard — requests usually complete in minutes to hours.` }
+              { name: "Usage + quotas", body: `Name                                          Current   Limit
+Total Regional vCPUs in West Europe              142      200
+Standard DSv3 Family vCPUs in West Europe         <span class="t-bad">64        64</span>
+Standard DSv5 Family vCPUs in West Europe          12       40
+Standard ESv3 Family vCPUs in West Europe           8       64
+Standard FSv2 Family vCPUs in West Europe          16      128
+Managed Disks: Total in West Europe                84      400
+Public IP Addresses - Basic in West Europe           4       60
+
+<span class="t-dim">-- Everything this subscription runs in-region, families side by side. Cross-reference it with whatever error the cluster quoted tonight.</span>` },
+              { name: "Increase request", body: `Quota increase requests: (none open)
+Support plan: Standard — requests for standard sizes usually complete in minutes to hours.` }
             ]
           },
+          {
+            section: "Monitoring",
+            items: [
+              { name: "Alerts", body: `0 fired alerts · 1 rule active (spend anomaly)
+
+<span class="t-dim">-- Spend is watched. Quota is not: no rule has ever been configured for usage against limit.</span>` }
+            ]
+          }
         ]
       },
       {
@@ -718,7 +748,7 @@ StandardDSv3Family  <span class="t-ok">52/64</span>`
               text: "Request a quota increase for the family and region, permanently.",
               ok: true,
               why: "Auto-scaling is only as elastic as the quota above it. File the increase now; it typically completes in hours for standard sizes.",
-              output: `<span class="t-prompt">$</span> (Portal → Quotas → StandardDSv3Family → West Europe)
+              output: `<span class="t-prompt">$</span> (Portal → Contoso-Production → Usage + quotas → StandardDSv3Family)
 Request submitted: 64 → 96 vCPUs.
 Status: <span class="t-ok">Approved</span> (typical for standard increases: minutes to hours).`
             },
