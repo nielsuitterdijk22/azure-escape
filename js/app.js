@@ -79,6 +79,40 @@
     el.querySelector("#board-close").addEventListener("click", function () { el.remove(); });
   }
 
+  function askNameIfNeeded() {
+    if (playerName() || save.nameAsked) return;
+    var el = document.createElement("div");
+    el.className = "debrief";
+    el.innerHTML =
+      '<div class="debrief-card name-card">' +
+      "<h2>Night shift roster</h2>" +
+      '<p class="db-sub">Put a name on the scoreboard — kept in this browser only, no sign-in.</p>' +
+      '<div class="name-row">' +
+      '<input id="name-input" maxlength="18" placeholder="Your name" autocomplete="off">' +
+      '<button class="btn" id="name-save">Start the shift</button>' +
+      "</div>" +
+      '<div class="db-actions"><button class="btn ghost small" id="name-skip">Skip — stay anonymous</button></div>' +
+      "</div>";
+    document.body.appendChild(el);
+    var input = el.querySelector("#name-input");
+    var done = function (name) {
+      save.nameAsked = true;
+      if (name) save.playerName = name;
+      persist(save);
+      el.remove();
+      if (name) toast("On shift: " + name);
+      renderHome();
+    };
+    el.querySelector("#name-save").addEventListener("click", function () {
+      done((input.value || "").trim().slice(0, 18) || "");
+    });
+    el.querySelector("#name-skip").addEventListener("click", function () { done(""); });
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") el.querySelector("#name-save").click();
+    });
+    setTimeout(function () { input.focus(); }, 30);
+  }
+
   function roomUnlocked(room) {
     if (room.num === 1) return true;
     // Escape room 1 and every room opens (like the reference game's towers).
@@ -146,7 +180,7 @@
       '<div class="stat"><b>' + totalStars() + "/" + GAME.rooms.length * 3 + "</b><span>stars</span></div>" +
       '<div class="stat"><b>&pound;0</b><span>free · no sign-in · no tracking</span></div>' +
       "</div>" +
-      '<div class="hero-board"><button class="btn ghost small" id="open-board">&#127942; Scoreboard</button></div>' +
+      '<div class="hero-board">' + (playerName() ? '<span class="chip">on shift: ' + esc(playerName()) + "</span>" : "") + '<button class="btn ghost small" id="open-board">&#127942; Scoreboard</button></div>' +
       (allDone
         ? '<div class="finish-banner"><h2>You survived the night shift.</h2>' +
           "<p>All six rooms escaped with " + totalStars() + " of " + GAME.rooms.length * 3 + " stars. The morning standup will be merciful.</p>" +
@@ -174,12 +208,15 @@
     if (boardBtn) boardBtn.addEventListener("click", openBoard);
     var reset = app.querySelector("#reset-progress");
     if (reset) reset.addEventListener("click", function () {
-      if (confirm("Reset all progress (stars, rooms)?")) {
+      if (confirm("Reset all progress (stars, rooms)? The scoreboard and your name stay.")) {
+        var keepName = save.playerName, keepScores = save.scores, keepAsked = save.nameAsked;
         save = {};
+        save.playerName = keepName; save.scores = keepScores; save.nameAsked = keepAsked;
         persist(save);
         renderHome();
       }
     });
+    askNameIfNeeded();
   }
 
   /* ---------------- room runtime ---------------- */

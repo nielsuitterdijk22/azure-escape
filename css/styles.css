@@ -665,3 +665,6 @@ footer.site-foot { margin-top: 40px; text-align: center; color: var(--dim); font
 
 .board-card { max-width: 640px; }
 .board-room h4 { margin: 16px 0 2px; }
+
+.name-card { max-width: 440px; }
+.hero-board .chip { margin-right: 8px; }
