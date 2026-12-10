@@ -190,6 +190,7 @@
       "</div></div>";
 
     var input = app.querySelector("#op-name");
+    if (playerName()) input.value = playerName();
     Array.prototype.forEach.call(app.querySelectorAll("[data-prov]"), function (btn) {
       btn.addEventListener("click", function () {
         sel = btn.getAttribute("data-prov");
@@ -930,5 +931,5 @@
   });
 
   /* boot */
-  if (save.nameAsked) renderHome(); else renderOpening();
+  if (save.nameAsked && save.provider) renderHome(); else renderOpening();
 })();
