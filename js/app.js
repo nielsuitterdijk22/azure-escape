@@ -23,6 +23,81 @@
   }
   var save = loadSave();
 
+  /* ---------------- providers (Azure / AWS) ---------------- */
+
+  var AZ_LOGO =
+    '<svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true">' +
+    '<rect width="8" height="8" fill="#f25022"/><rect x="10" width="8" height="8" fill="#7fba00"/>' +
+    '<rect y="10" width="8" height="8" fill="#00a4ef"/><rect x="10" y="10" width="8" height="8" fill="#ffb900"/></svg>';
+  var AWS_LOGO =
+    '<svg width="34" height="18" viewBox="0 0 34 18" aria-hidden="true">' +
+    '<text x="0" y="9" font-family="Arial, Helvetica, sans-serif" font-size="9.5" font-weight="700" fill="#fff">aws</text>' +
+    '<path d="M2.5 11.4 C 9 15.6, 24 15.8, 30.5 11" stroke="#ff9900" stroke-width="1.5" fill="none"/>' +
+    '<path d="M30.6 12.8 l 1.8 -2.2 -2.9 .3 z" fill="#ff9900"/></svg>';
+
+  var PROVIDERS = {
+    azure: {
+      id: "azure",
+      heroEyebrow: "The escape room game for Azure engineers",
+      heroTitle: 'Azure <span class="az">Escape</span>',
+      heroSub: "Night shift at Contoso Cloud. Six real Azure incidents, three locks each: find the cause, fix it, prove it.",
+      consoleLogo: AZ_LOGO + "Microsoft Azure",
+      search: "Search resources, services, and docs (G+/)",
+      account: "Contoso — Production",
+      homeTitle: "Home",
+      homeSub: "Contoso — Production · West Europe · welcome back, on-call",
+      servicesLabel: "Azure services",
+      recentLabel: "Recent resources",
+      createLabel: "Create resource",
+      createSub: "Marketplace",
+      shellLabel: "Cloud Shell",
+      footer: "Azure Escape · a browser escape room in the spirit of Admin Escape · incidents are fictional, the failure modes are not.",
+      cats: [
+        ["Virtual machines", "&#128421;&#65039;", ["Virtual machine", "VM scale set"]],
+        ["Networking", "&#127760;", ["Front Door profile", "Application Gateway", "Azure Firewall", "Public IP", "Route table", "DNS zone", "Private DNS zone", "Virtual network", "Private endpoint", "Traffic analytics"]],
+        ["Databases", "&#128451;&#65039;", ["SQL server", "SQL database"]],
+        ["Kubernetes", "&#9784;", ["AKS cluster"]],
+        ["App Services", "&#128200;", ["App Service plan", "Web app"]],
+        ["Key Vaults", "&#128273;", ["Key Vault"]],
+        ["Container registries", "&#128051;", ["Container registry"]]
+      ]
+    },
+    aws: {
+      id: "aws",
+      heroEyebrow: "The escape room game for AWS engineers",
+      heroTitle: 'AWS <span class="az">Escape</span>',
+      heroSub: "Night shift at Contoso Cloud — the AWS side. Six real AWS incidents, three locks each: find the cause, fix it, prove it.",
+      consoleLogo: AWS_LOGO + "AWS Management Console",
+      search: "Search — services, features, docs (Q)",
+      account: "Contoso-Prod (412345678901)",
+      homeTitle: "Console home",
+      homeSub: "us-east-1 · Contoso-Prod · welcome back, on-call",
+      servicesLabel: "AWS services",
+      recentLabel: "Recently visited",
+      createLabel: "Create resource",
+      createSub: "Services catalog",
+      shellLabel: "CloudShell",
+      footer: "AWS Escape · a browser escape room in the spirit of Admin Escape · incidents are fictional, the failure modes are not.",
+      cats: [
+        ["EC2", "&#128421;&#65039;", ["EC2 instance", "Auto Scaling group", "Launch template", "Elastic IP"]],
+        ["Networking & content delivery", "&#127760;", ["CloudFront distribution", "ALB", "Network Firewall", "Route table", "Route 53 hosted zone", "VPC", "VPC endpoint", "NAT gateway"]],
+        ["Databases", "&#128451;&#65039;", ["RDS instance", "ElastiCache cluster"]],
+        ["Containers", "&#9784;", ["EKS cluster", "ECR repository"]],
+        ["Certificates", "&#128273;", ["ACM certificate"]],
+        ["Security & identity", "&#128737;&#65039;", ["IAM role"]],
+        ["Management & governance", "&#128202;", ["Service quota"]]
+      ]
+    }
+  };
+
+  function currentProvider() { return save.provider === "aws" ? "aws" : "azure"; }
+  function P() { return PROVIDERS[currentProvider()]; }
+  function activeRooms() { return currentProvider() === "aws" ? GAME.awsRooms : GAME.rooms; }
+  function otherProviderLabel() { return currentProvider() === "aws" ? "Azure" : "AWS"; }
+  function applyTheme() {
+    document.body.classList.toggle("theme-aws", currentProvider() === "aws");
+  }
+
   function roomSave(id) {
     if (!save[id]) save[id] = { stars: 0, par: false, bestTime: null, completed: false };
     return save[id];
@@ -67,7 +142,7 @@
       '<div class="debrief-card board-card">' +
       "<h2>Scoreboard</h2>" +
       '<p class="db-sub">Top 10 per room — fastest clock wins, hints included. Stored in this browser only.</p>' +
-      GAME.rooms.map(function (r) {
+      activeRooms().map(function (r) {
         return (
           '<div class="board-room"><h4>Room ' + r.num + " &middot; " + esc(r.name) + "</h4>" +
           '<ol class="board-list">' + boardRowsHtml(scoresFor(r.id)) + "</ol></div>"
@@ -79,36 +154,63 @@
     el.querySelector("#board-close").addEventListener("click", function () { el.remove(); });
   }
 
-  function askNameIfNeeded() {
-    if (playerName() || save.nameAsked) return;
-    var el = document.createElement("div");
-    el.className = "debrief";
-    el.innerHTML =
-      '<div class="debrief-card name-card">' +
-      "<h2>Night shift roster</h2>" +
-      '<p class="db-sub">Put a name on the scoreboard — kept in this browser only, no sign-in.</p>' +
-      '<div class="name-row">' +
-      '<input id="name-input" maxlength="18" placeholder="Your name" autocomplete="off">' +
-      '<button class="btn" id="name-save">Start the shift</button>' +
+  /* ---------------- opening screen ---------------- */
+
+  function renderOpening() {
+    applyTheme();
+    var sel = currentProvider();
+    var cards = PROVIDERS.azure && PROVIDERS.aws ? [PROVIDERS.azure, PROVIDERS.aws] : [];
+    var toggle = cards.map(function (p) {
+      return (
+        '<button class="prov-opt' + (p.id === sel ? " sel" : "") + '" data-prov="' + p.id + '">' +
+        '<span class="po-brand">' + p.consoleLogo + "</span>" +
+        "<b>" + p.heroTitle + "</b>" +
+        "<small>" + (p.id === "azure" ? "6 rooms · West Europe · the original floor" : "6 rooms · us-east-1 · the new floor") + "</small>" +
+        "<span>" + esc(p.id === "azure"
+          ? "Front Door 500s, private endpoint DNS, firewall hairpins — six real Azure incidents."
+          : "CloudFront 502s, endpoint DNS drift, asymmetric routes — six real AWS incidents.") + "</span>" +
+        "</button>"
+      );
+    }).join("");
+    app.innerHTML =
+      '<div class="opening">' +
+      '<div class="opening-card">' +
+      '<div class="hero-eyebrow">A browser escape room for cloud engineers</div>' +
+      '<h1 class="hero-title">Cloud <span class="az">Escape</span></h1>' +
+      '<p class="op-sub">Night shift at Contoso Cloud. Pick your console — six failure modes per cloud, three locks each: find the cause, fix it, prove it.</p>' +
+      '<div class="op-label">Night shift roster</div>' +
+      '<div class="name-row"><input id="op-name" maxlength="18" placeholder="Your name for the scoreboard" autocomplete="off"></div>' +
+      '<div class="op-label">Tonight&rsquo;s console</div>' +
+      '<div class="prov-toggle">' + toggle + "</div>" +
+      '<div class="op-actions">' +
+      '<button class="btn" id="op-start">Start the shift</button>' +
+      '<button class="btn ghost small" id="op-skip">Skip — stay anonymous</button>' +
       "</div>" +
-      '<div class="db-actions"><button class="btn ghost small" id="name-skip">Skip — stay anonymous</button></div>' +
-      "</div>";
-    document.body.appendChild(el);
-    var input = el.querySelector("#name-input");
-    var done = function (name) {
+      '<p class="op-note">Name and progress live in this browser only (localStorage) — no sign-in, no tracking. You can switch consoles from the home screen at any time; progress on each cloud is kept separately.</p>' +
+      "</div></div>";
+
+    var input = app.querySelector("#op-name");
+    Array.prototype.forEach.call(app.querySelectorAll("[data-prov]"), function (btn) {
+      btn.addEventListener("click", function () {
+        sel = btn.getAttribute("data-prov");
+        Array.prototype.forEach.call(app.querySelectorAll(".prov-opt"), function (b) {
+          b.classList.toggle("sel", b.getAttribute("data-prov") === sel);
+        });
+      });
+    });
+    var start = function () {
+      var name = (input.value || "").trim().slice(0, 18) || "";
+      save.provider = sel;
       save.nameAsked = true;
       if (name) save.playerName = name;
       persist(save);
-      el.remove();
       if (name) toast("On shift: " + name);
       renderHome();
     };
-    el.querySelector("#name-save").addEventListener("click", function () {
-      done((input.value || "").trim().slice(0, 18) || "");
-    });
-    el.querySelector("#name-skip").addEventListener("click", function () { done(""); });
+    app.querySelector("#op-start").addEventListener("click", start);
+    app.querySelector("#op-skip").addEventListener("click", start);
     input.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") el.querySelector("#name-save").click();
+      if (e.key === "Enter") start();
     });
     setTimeout(function () { input.focus(); }, 30);
   }
@@ -116,12 +218,13 @@
   function roomUnlocked(room) {
     if (room.num === 1) return true;
     // Escape room 1 and every room opens (like the reference game's towers).
-    return !!save["appgw"] && save["appgw"].completed;
+    var first = activeRooms()[0];
+    return !!save[first.id] && save[first.id].completed;
   }
 
   function totalStars() {
     var t = 0;
-    GAME.rooms.forEach(function (r) { if (save[r.id]) t += save[r.id].stars; });
+    activeRooms().forEach(function (r) { if (save[r.id]) t += save[r.id].stars; });
     return t;
   }
 
@@ -151,9 +254,11 @@
 
   function renderHome() {
     stopTimer();
-    var done = GAME.rooms.filter(function (r) { return save[r.id] && save[r.id].completed; }).length;
-    var allDone = done === GAME.rooms.length;
-    var cards = GAME.rooms.map(function (r) {
+    applyTheme();
+    var rooms = activeRooms();
+    var done = rooms.filter(function (r) { return save[r.id] && save[r.id].completed; }).length;
+    var allDone = rooms.length > 0 && done === rooms.length;
+    var cards = rooms.map(function (r) {
       var rs = save[r.id] || {};
       var unlocked = roomUnlocked(r);
       var status = rs.completed
@@ -172,18 +277,21 @@
 
     app.innerHTML =
       '<div class="home-hero">' +
-      '<div class="hero-eyebrow">The escape room game for Azure engineers</div>' +
-      '<h1 class="hero-title">Azure <span class="az">Escape</span></h1>' +
-      '<p class="hero-sub">Night shift at Contoso Cloud. Six real Azure incidents, three locks each: find the cause, fix it, prove it.</p>' +
+      '<div class="hero-eyebrow">' + esc(P().heroEyebrow) + "</div>" +
+      '<h1 class="hero-title">' + P().heroTitle + "</h1>" +
+      '<p class="hero-sub">' + esc(P().heroSub) + "</p>" +
       '<div class="hero-stats">' +
-      '<div class="stat"><b>' + done + "/" + GAME.rooms.length + "</b><span>rooms escaped</span></div>" +
-      '<div class="stat"><b>' + totalStars() + "/" + GAME.rooms.length * 3 + "</b><span>stars</span></div>" +
+      '<div class="stat"><b>' + done + "/" + rooms.length + "</b><span>rooms escaped</span></div>" +
+      '<div class="stat"><b>' + totalStars() + "/" + rooms.length * 3 + "</b><span>stars</span></div>" +
       '<div class="stat"><b>&pound;0</b><span>free · no sign-in · no tracking</span></div>' +
       "</div>" +
-      '<div class="hero-board">' + (playerName() ? '<span class="chip">on shift: ' + esc(playerName()) + "</span>" : "") + '<button class="btn ghost small" id="open-board">&#127942; Scoreboard</button></div>' +
+      '<div class="hero-board">' +
+      (playerName() ? '<span class="chip">on shift: ' + esc(playerName()) + "</span>" : "") +
+      '<button class="btn ghost small" id="switch-prov">&#8646; Switch to ' + esc(otherProviderLabel()) + "</button>" +
+      '<button class="btn ghost small" id="open-board">&#127942; Scoreboard</button></div>' +
       (allDone
         ? '<div class="finish-banner"><h2>You survived the night shift.</h2>' +
-          "<p>All six rooms escaped with " + totalStars() + " of " + GAME.rooms.length * 3 + " stars. The morning standup will be merciful.</p>" +
+          "<p>All six rooms escaped with " + totalStars() + " of " + rooms.length * 3 + " stars. The morning standup will be merciful.</p>" +
           '<button class="btn ghost small" id="reset-progress">Reset progress</button></div>'
         : "") +
       "</div>" +
@@ -196,27 +304,33 @@
       "<li><b>Stars.</b> Escape = 1 star. Zero damage = 2. Beat the par time = 3. Hints don't cost stars — they cost time, and time is your score. Keys <b>1&ndash;9</b> pick options, <b>H</b> takes a hint.</li>" +
       "</ol></div>" +
       '<div class="rooms-grid">' + cards + "</div>" +
-      '<footer class="site-foot">Azure Escape &middot; a browser escape room in the spirit of Admin Escape &middot; incidents are fictional, the failure modes are not.</footer>';
+      '<footer class="site-foot">' + esc(P().footer) + "</footer>";
 
     Array.prototype.forEach.call(app.querySelectorAll(".room-card"), function (btn) {
       btn.addEventListener("click", function () {
-        var room = GAME.rooms.filter(function (r) { return r.id === btn.getAttribute("data-room"); })[0];
+        var room = rooms.filter(function (r) { return r.id === btn.getAttribute("data-room"); })[0];
         enterRoom(room);
       });
     });
     var boardBtn = app.querySelector("#open-board");
     if (boardBtn) boardBtn.addEventListener("click", openBoard);
+    var switchBtn = app.querySelector("#switch-prov");
+    if (switchBtn) switchBtn.addEventListener("click", function () {
+      save.provider = currentProvider() === "aws" ? "azure" : "aws";
+      persist(save);
+      toast("Switched to " + (currentProvider() === "aws" ? "AWS" : "Azure") + " — the other floor's progress is kept.");
+      renderHome();
+    });
     var reset = app.querySelector("#reset-progress");
     if (reset) reset.addEventListener("click", function () {
       if (confirm("Reset all progress (stars, rooms)? The scoreboard and your name stay.")) {
-        var keepName = save.playerName, keepScores = save.scores, keepAsked = save.nameAsked;
+        var keepName = save.playerName, keepScores = save.scores, keepAsked = save.nameAsked, keepProv = save.provider;
         save = {};
-        save.playerName = keepName; save.scores = keepScores; save.nameAsked = keepAsked;
+        save.playerName = keepName; save.scores = keepScores; save.nameAsked = keepAsked; save.provider = keepProv;
         persist(save);
         renderHome();
       }
     });
-    askNameIfNeeded();
   }
 
   /* ---------------- room runtime ---------------- */
@@ -280,6 +394,7 @@
 
   function renderRoom() {
     var r = R.room;
+    applyTheme();
 
     var lockProgress = r.locks.map(function (l, i) {
       var cls = R.locks[i].open ? "done" : (i === activeLockIndex() ? "cur" : "");
@@ -300,7 +415,7 @@
     var navItems = [
       '<div class="pn-item' + (R.nav.res === -1 ? " sel" : "") + '" data-res="-1">' +
       '<span class="pn-icon">&#127968;</span><span class="pn-name">Home</span></div>',
-      '<div class="pn-section">Recent resources</div>'
+      '<div class="pn-section">' + esc(P().recentLabel) + "</div>"
     ];
     portal.resources.forEach(function (res, i) {
       navItems.push(
@@ -313,15 +428,7 @@
     var pane = "";
     if (R.nav.res === -1) {
       // --- portal Home dashboard, built from the room's data ---
-      var CATS = [
-        ["Virtual machines", "&#128421;&#65039;", ["Virtual machine", "VM scale set"]],
-        ["Networking", "&#127760;", ["Front Door profile", "Application Gateway", "Azure Firewall", "Public IP", "Route table", "DNS zone", "Private DNS zone", "Virtual network", "Private endpoint", "Traffic analytics"]],
-        ["Databases", "&#128451;&#65039;", ["SQL server", "SQL database"]],
-        ["Kubernetes", "&#9784;", ["AKS cluster"]],
-        ["App Services", "&#128200;", ["App Service plan", "Web app"]],
-        ["Key Vaults", "&#128273;", ["Key Vault"]],
-        ["Container registries", "&#128051;", ["Container registry"]]
-      ];
+      var CATS = P().cats;
       var tiles = "";
       CATS.forEach(function (c) {
         var n = portal.resources.filter(function (res) { return c[2].indexOf(res.kind) >= 0; }).length;
@@ -330,14 +437,14 @@
                    "</b><span>" + n + (n === 1 ? " resource" : " resources") + "</span></div>";
         }
       });
-      tiles += '<div class="sv-tile"><span class="st-icn">&#10133;</span><b>Create resource</b><span>Marketplace</span></div>';
+      tiles += '<div class="sv-tile"><span class="st-icn">&#10133;</span><b>' + esc(P().createLabel) + "</b><span>" + esc(P().createSub) + "</span></div>";
       var times = ["just now", "12m ago", "37m ago", "1h ago", "2h ago", "yesterday"];
       var rows = portal.resources.map(function (res, i) {
         return (
           '<div class="hr-row" data-res="' + i + '">' +
           '<span class="pn-icon">' + res.icon + "</span>" +
           '<span><span class="hr-name">' + esc(res.name) + '</span><br><span class="hr-sub">' +
-          esc(res.group || "subscription") + " · " + esc(res.kind) + "</span></span>" +
+          esc(res.group || (currentProvider() === "aws" ? "account" : "subscription")) + " · " + esc(res.kind) + "</span></span>" +
           '<span class="hr-time">' + times[i % times.length] + "</span></div>"
         );
       }).join("");
@@ -347,11 +454,11 @@
         : "";
       pane =
         '<div class="home-blade">' +
-        '<div class="home-title">Home</div>' +
-        '<div class="home-sub">Contoso — Production · West Europe · welcome back, on-call</div>' +
-        '<div class="hs-section">Azure services</div>' +
+        '<div class="home-title">' + esc(P().homeTitle) + "</div>" +
+        '<div class="home-sub">' + esc(P().homeSub) + "</div>" +
+        '<div class="hs-section">' + esc(P().servicesLabel) + "</div>" +
         '<div class="sv-tiles">' + tiles + "</div>" +
-        '<div class="hs-section">Recent resources</div>' +
+        '<div class="hs-section">' + esc(P().recentLabel) + "</div>" +
         rows +
         '<div class="hs-section">Service health</div>' +
         shCard +
@@ -373,7 +480,7 @@
         }
         menuHtml += '<button class="bm-item' + (j === itemIdx ? " sel" : "") + '" data-item="' + j + '">' + esc(f.item.name) + "</button>";
       });
-      var crumb = "Contoso — Production";
+      var crumb = P().account;
       if (res.group) crumb += " / " + res.group;
       pane =
         '<div class="res-crumb"><span>Home</span><span class="sep">&#8250;</span><span>' + esc(crumb) + "</span></div>" +
@@ -404,12 +511,12 @@
     var evidenceHtml =
       '<div class="panel portal">' +
       '<div class="portal-head">' +
-      '<span class="ph-logo"><svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><rect width="8" height="8" fill="#f25022"/><rect x="10" width="8" height="8" fill="#7fba00"/><rect y="10" width="8" height="8" fill="#00a4ef"/><rect x="10" y="10" width="8" height="8" fill="#ffb900"/></svg>Microsoft Azure</span>' +
-      '<span class="ph-sub">Contoso — Production</span>' +
-      '<span class="ph-search">&#128269; Search resources, services, and docs (G+/)</span>' +
+      '<span class="ph-logo">' + P().consoleLogo + "</span>" +
+      '<span class="ph-sub">' + esc(P().account) + "</span>" +
+      '<span class="ph-search">&#128269; ' + esc(P().search) + "</span>" +
       '<span class="ph-right">' +
       portalHintCtrl +
-      '<span class="ph-icn" title="Cloud Shell">&#9000;</span>' +
+      '<span class="ph-icn" title="' + esc(P().shellLabel) + '">&#9000;</span>' +
       '<span class="ph-icn" title="Notifications" data-bell="1">&#128276;<span class="ph-dot"></span></span>' +
       '<span class="ph-icn" title="Settings">&#9881;&#65039;</span>' +
       '<span class="ph-avatar">OC</span>' +
@@ -729,7 +836,7 @@
     persist(save);
 
     var db = R.room.debrief;
-    var nextRoom = GAME.rooms.filter(function (r) { return r.num === R.room.num + 1; })[0];
+    var nextRoom = activeRooms().filter(function (r) { return r.num === R.room.num + 1; })[0];
 
     var el = document.createElement("div");
     el.className = "debrief";
@@ -823,5 +930,5 @@
   });
 
   /* boot */
-  renderHome();
+  if (save.nameAsked) renderHome(); else renderOpening();
 })();
